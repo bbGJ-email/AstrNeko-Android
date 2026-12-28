@@ -12,6 +12,8 @@ local.properties
 captures/
 .externalNativeBuild/
 .cxx/
+app/src/main/jniLibs/
+app/src/main/assets/astrbot/rootfs-arm64.tar.gz
 
 # Generated deliverables (publish via GitHub Releases, not Git)
 *.apk
@@ -40,6 +42,8 @@ __pycache__/
 venv/
 .memsearch/
 .dsh-ops/
+.kotlin/
+CON
 vendor/cache/
 
 # Internal handoff notes; retained locally, excluded from the customer repository

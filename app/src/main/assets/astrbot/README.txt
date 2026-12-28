@@ -12,3 +12,5 @@ configuration live under this directory, mounted at `/astrneko`; the built-in
 OneBot 11 reverse-WebSocket adapter listens on port 6198 for the app's internal
 QQ link. Development APKs without the rootfs/native PRoot payload report the
 AstrBot component unavailable while the public OneBot endpoint remains usable.
+The release build may include `rootfs-arm64.tar.gz` beside this file; the app
+extracts it into `files/astrbot/rootfs` on first launch with path validation.

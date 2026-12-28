@@ -28,6 +28,7 @@ class AstrBotRuntime(context: Context, private val scope: CoroutineScope) {
 
     init {
         installBundledAssets()
+        RootfsArchiveInstaller.installIfPresent(appContext.assets, root)
         ensureAstrBotConfig()
     }
 

@@ -16,9 +16,12 @@ Android process through Acidify. No Nekolux-Reborn source is included.
 
 ## Build
 
-Install Android SDK platform 37.2, build-tools 37.0.0, and a Java 21 JDK, then run `./gradlew :app:assembleDebug`.
+Install Android SDK platform 37.2, build-tools 37.0.0, NDK 29.0.14206865, and a Java 21 JDK, then run `./gradlew :app:assembleDebug`.
 The wrapper is pinned to Gradle 9.6.0. GitHub Actions installs the same Android
-platform and build tools before assembling the debug APK.
+platform, build tools and NDK, builds the ARM64 PRoot libraries, creates the
+Python 3.12 ARM64 AstrBot rootfs, and bundles the rootfs archive into the debug
+APK. A development checkout without that generated archive remains usable for
+the public OneBot bridge and reports AstrBot as degraded.
 
 ## Runtime and local QQ signer
 
@@ -35,6 +38,11 @@ Acidify receives an `AndroidSignProvider` through Java `ServiceLoader`. The
 release signer package is injected into the APK as a local provider; the app does
 not fall back to a remote signing URL. Captcha and SMS callbacks are presented in
 the Compose UI and updated session stores are encrypted with Android Keystore.
+
+The reproducible native build entrypoint is `scripts/proot/build.sh`. It pins
+the PRoot and talloc source archives by SHA-256 and writes the extracted native
+executables into `app/src/main/jniLibs/arm64-v8a/`. The CI workflow runs this
+step before packaging the APK.
 
 The active endpoint is selected in the app so only one dialect handles a QQ
 account at a time:

@@ -6,6 +6,7 @@ plugins {
 
 android {
     namespace = "org.astrbot.mobile"
+    ndkVersion = "29.0.14206865"
     compileSdk {
         version = release(37) {
             minorApiLevel = 2
@@ -18,10 +19,19 @@ android {
         targetSdk = 36
         versionCode = 1
         versionName = "0.1.0"
+        ndk {
+            abiFilters += "arm64-v8a"
+        }
     }
 
     buildFeatures {
         compose = true
+    }
+
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
     }
 
     compileOptions {

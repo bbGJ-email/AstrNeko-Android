@@ -1,59 +1,41 @@
 # AstrBot Mobile 开发进度记录
 
-更新时间：2026-12-27
+更新时间：2026-12-29 00:24（Asia/Shanghai）
 
 ## 当前状态
 
-已按已批准的方案建立 Android 单仓工程并完成第一轮核心实现。当前开发已暂停，工作区保留全部未提交文件，明天可以直接从本记录继续。当前 Git 状态为 `No commits yet on master`，尚未配置远程仓库，也没有执行提交或推送。
+本轮工作已暂停，工作区和本记录保留，明天从 PRoot 构建修复继续。项目分支为 `milestone/android-onebot-core`，已推送到私有仓库 `https://github.com/bbGJ-email/AstrNeko-Android.git`；最近一次远端同步的合并提交为 `b0dfea03ec0bbaa70cda2d43c89ce244b893c74b`。本轮新增的 PRoot/rootfs 代码尚未提交或推送。
 
-## 已完成
+## 已完成并已验证
 
-- 已初始化本地 Git 仓库；根目录为 `D:\项目\Astr+协议端安卓APP版`。
-- 已引入并保留上游源码：
-  - `vendor/astrbot`：AstrBot v4.30.5，commit `153d3f119fbb090e3967e372856e661e30c23bc0`。
-  - `vendor/acidify`：Acidify v1.8.3，commit `35d417e627b221411a9dc026ce6093915e3b87af`。
-- 已添加根目录 `LICENSE`（AGPL-3.0-or-later 文本）、`NOTICE.md`、`README.md`、`.gitignore`、Gradle 配置与 GitHub Actions 配置。
-- Android 工程配置：包名 `org.astrbot.mobile`，minSdk 26，compile/target SDK 36，Java 17，Kotlin 2.4.10，AGP 9.5.3，Gradle wrapper 当前指向 9.5.0。
-- 已保留 Gradle wrapper：`gradlew`、`gradlew.bat`、`gradle/wrapper/gradle-wrapper.jar`、`gradle/wrapper/gradle-wrapper.properties`；因官方分发下载被重置，已下载并解压本地 `.gradle-local/gradle-9.5.0`，同时保留 `gradle-9.5.0-bin.zip`。
-- 已完成 Compose 管理界面：AstrBot/协议端端切换、运行状态、协议版本选择、QQ 号/密码登录输入、验证码和短信验证码对话框、前台服务启停入口、通知权限请求。
-- 已完成前台服务 `app/src/main/java/org/astrbot/mobile/runtime/RuntimeService.kt`：持有协议桥、AstrBot 监督器、QQ 会话控制器、唤醒锁和常驻通知；支持恢复会话、启动登录、停止时清理 Bot，并在状态流中更新服务/协议/AstrBot 状态。
-- 已完成加密会话保存 `app/src/main/java/org/astrbot/mobile/runtime/SessionVault.kt`：Android Keystore AES/GCM，密钥别名 `org.astrbot.mobile.qq.session.v1`，12 字节 IV、128 位 tag，密文保存于 app-private SharedPreferences。
-- 已完成登录提示代理 `AuthPromptBroker.kt` 和本地 QQ 会话控制器 `LocalQQSessionController.kt`：使用 Acidify `AndroidBot`、`AndroidSessionStore`、`AndroidBot.login`；本地 `AndroidSignProvider` 通过 Java `ServiceLoader` 注入；没有本地 provider 时会报告 `应用包中没有注册本地 AndroidSignProvider`。远程签名 fallback 未启用。
-- 已完成 `AstrBotRuntime.kt`：从 `files/astrbot/bin/astrbot-entrypoint` 启动 app-private userspace 入口，读取 stdout，异常退出后延迟重启；停止服务时销毁进程；assets 仅在目标不存在时复制。`app/src/main/assets/astrbot/README.txt` 记录了 release 管理的 ARM64 userspace/entrypoint 约定。
-- 已完成 `ProtocolBridgeServer.kt`：仅监听 `127.0.0.1:6199`；同一时刻只激活一个协议端点，OneBot 11 为 `/ws`，OneBot 12 为 `/onebot/v12`；支持事件转发、发送文本/mention/reply/face，以及登录信息、状态、好友、群列表等核心动作；bridge 通过 `BotRuntime.currentFlow` 随登录状态重新挂接 Bot。
-- 已添加 `OneBotProtocol.kt`、`BotRuntime.kt`、`ChatStyleConfig.kt`；OneBot 11 字段使用 snake_case，OneBot 12 事件/动作响应结构已分别建模。
+- Compose 管理界面、前台值守服务、Keystore AES/GCM 会话保存、Acidify AndroidBot 登录控制器、OneBot 11/12 WebSocket bridge 已落盘。
+- AstrBot 内部连接使用 OneBot 11 反向 WS `127.0.0.1:6198`；公共 OneBot 端点是 `127.0.0.1:6199/ws` 或 `/onebot/v12`，同一账号只启用一个方言。
+- AstrBot supervisor 已使用 PRoot 命令行启动 app-private ARM64 rootfs；缺少 payload 时明确显示 degraded，不宣称已运行。
+- 新增 `app/src/main/java/org/astrbot/mobile/runtime/RootfsArchiveInstaller.kt`：首启读取 `assets/astrbot/rootfs-arm64.tar.gz`，在 app-private 目录安全解压，检查 tar 路径和 symlink 不越界，并要求 `rootfs/bin/sh` 存在。
+- 新增 `scripts/proot/build.sh`、`scripts/proot/talloc-config.h`、`scripts/proot/talloc-compat.c`、`scripts/proot/README.md`，固定 PRoot `5.1.107.96`、talloc `2.5.0`、SHA-256 和 Android NDK `29.0.14206865`。
+- `app/build.gradle.kts` 已配置 NDK 版本、`arm64-v8a` ABI 和 `useLegacyPackaging=true`；`NOTICE.md` 已记录 PRoot/talloc/Tessera 构建配方许可证。
+- `.github/workflows/android.yml` 已配置 SDK/NDK 安装、PRoot 编译、Docker buildx ARM64 rootfs 生成、rootfs 资产复制和 Debug APK/运行包 artifact 上传。
+- 本机 NDK 已从官方 `android-ndk-r29-windows.zip` 解压完成，`source.properties` 已存在。
+- 当前代码执行 `:app:clean :app:assembleDebug` 成功（Gradle 9.6.1 本地发行版），Debug APK 约 17 MB；`apksigner` 验证 v2=true，证书为 Android Debug，SHA-256 `13fa00c9ee4e4228370d54b6ad59ecfc6af6c590a5967b7da9145b2ba408e56d`。该包未包含 rootfs/PRoot 原生库，属于开发验证包。
 
-## 最近验证结果
+## 本轮最后卡点
 
-已使用本地 Gradle 9.5.0 启动：
+首次本地 PRoot 构建因 Windows Schannel 报错 `CRYPT_E_NO_REVOCATION_CHECK`，脚本已加入 Windows `--ssl-no-revoke` 重试；重试继续到 talloc 编译时失败，真实错误为：
 
 ```text
-cmd.exe /d /c "call .gradle-local\\gradle-9.5.0\\bin\\gradle.bat :app:compileDebugKotlin --stacktrace"
+fatal error: 'replace.h' file not found
 ```
 
-构建未进入 Kotlin 编译阶段，失败原因是版本门槛：
+原因：talloc 源码需要由 `lib/replace` 生成/提供 `replace.h`，当前脚本只放入了简化 `config.h`，还没有完成这一步。下一次先修正 talloc 的 cross-build（生成/包含 `replace.h` 与需要的 replace 源），再执行 `scripts/proot/build.sh`。
 
-```text
-Minimum supported Gradle version is 9.6.0. Current version is 9.5.0.
-Try updating the distributionUrl property in D:\项目\Astr+协议端安卓APP版\gradle\wrapper\gradle-wrapper.properties to 'gradle-9.6.0-bin.zip'.
-```
+## 远端与订单
 
-该构建任务随后按用户要求停止。当前没有 APK 产物，也没有完成 Android SDK、设备安装或真实 QQ/OneBot 往返验证。
+- GitHub SSH 22/443 仍不可用；HTTPS + Git Credential Manager 已可用，不能 force-push。
+- kehu 订单 ID `3`（订单号 `XZ1797940766032de73`）保持 `进行中`。客户可见说明应保持简短：已完成核心功能与阶段性代码同步，正在完善安装包运行环境，完成验证后交付测试包。
 
-## 明天继续时的顺序
+## 明天继续顺序
 
-1. 将 wrapper 与 CI 的 Gradle 版本统一升级到满足 AGP 的 9.6.0，并从可用镜像取得分发包。
-2. 重新运行 `:app:compileDebugKotlin`，逐项修复真实 Kotlin/Android API 编译错误。
-3. 检查并完善 OneBot 11/12 的事件字段、动作响应、echo、message segment 和错误码；为协议序列化添加 JVM 单元测试或确定性检查。
-4. 完善 AstrBot ARM64 userspace payload 的打包/校验入口；确认 release 产物同时带本地 signer provider 和所有第三方 license/notice 文件。
-5. 在可用 Android SDK/Actions 环境构建 debug APK；再安排真实设备上的前台后台、QQ 登录、私聊/群聊以及 OB11/OB12 round-trip 验证。
-6. 获取用户私有 GitHub 仓库 URL 后添加 remote，先提交本地历史并保留远程历史，许可证审查完成后再推送/公开；不执行 force-push。
-
-## 关键约束
-
-- QQ 连接必须完全本地；不引入远程签名服务作为运行依赖。
-- 一个 QQ 账号同一时间只启用一个 OneBot 方言端点，避免重复回复。
-- 前台服务负责持续值守；UI 端切换只切换管理视图，不停止服务。
-- AstrBot 运行在 app-private ARM64 Debian/PRoot userspace；没有 payload 时允许协议桥进入 degraded 状态，但不能宣称 AstrBot 已就绪。
-- 公开仓库前保留 AstrBot AGPL、Acidify 许可及所有第三方 notices；根许可证和组件许可证必须一起发布。
-
+1. 修复 talloc/PRoot 本地与 CI 构建，生成 `libproot.so`、`libproot-loader.so`、`libproot-loader32.so`。
+2. 在 Docker ARM64 rootfs 中安装 Python 3.12、AstrBot v4.30.5 及 requirements，验证 `bin/sh` 和 `/opt/astrbot/.venv/bin/astrbot`。
+3. 将已验证改动提交并推送 milestone 分支；重新构建带运行包的 APK artifact。
+4. 再做真实设备的前台后台、QQ 登录、私聊/群聊与 OB11/OB12 round-trip 验证，并更新订单。
