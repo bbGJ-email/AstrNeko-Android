@@ -1,0 +1,45 @@
+# AstrBot Mobile
+
+Android monorepo for a local AstrBot runtime and an Android QQ protocol adapter.
+
+## Current project shape
+
+- `app/`: Android shell, foreground service, settings and protocol controls.
+- `protocol/`: OneBot 11/12 event and action adapters.
+- `runtime/`: app-private Linux userspace bootstrap and AstrBot process supervisor.
+- `plugins/`: AstrBot platform adapter and chat-style plugin.
+- `vendor/`: pinned upstream source snapshots and notices.
+
+The first device target is ARM64 Android 8.0 or newer. AstrBot will run from an
+app-private Linux userspace; QQ protocol sessions are designed to run in the
+Android process through Acidify. No Nekolux-Reborn source is included.
+
+## Build
+
+Install Android SDK platform 37.2, build-tools 37.0.0, and a Java 21 JDK, then run `./gradlew :app:assembleDebug`.
+The wrapper is pinned to Gradle 9.6.0. GitHub Actions installs the same Android
+platform and build tools before assembling the debug APK.
+
+## Runtime and local QQ signer
+
+The foreground service owns the protocol bridge, Android Keystore session vault,
+and the app-private AstrBot userspace supervisor. If `files/astrbot/bin/astrbot-entrypoint`
+exists, it is started and restarted after an unexpected exit. Development APKs
+without that payload keep the local OneBot endpoint available and show AstrBot as
+degraded.
+
+Acidify receives an `AndroidSignProvider` through Java `ServiceLoader`. The
+release signer package is injected into the APK as a local provider; the app does
+not fall back to a remote signing URL. Captcha and SMS callbacks are presented in
+the Compose UI and updated session stores are encrypted with Android Keystore.
+
+The active endpoint is selected in the app so only one dialect handles a QQ
+account at a time:
+
+- OneBot 11: `ws://127.0.0.1:6199/ws`
+- OneBot 12: `ws://127.0.0.1:6199/onebot/v12`
+
+## License
+
+The combined project is released under AGPL-3.0-only. Vendored components retain
+their upstream license files and attribution in `NOTICE.md`.
