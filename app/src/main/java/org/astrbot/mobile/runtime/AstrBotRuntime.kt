@@ -9,6 +9,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.File
+import org.json.JSONArray
+import org.json.JSONObject
 
 /**
  * Supervises the app-private AstrBot userspace entrypoint.
@@ -26,18 +28,53 @@ class AstrBotRuntime(context: Context, private val scope: CoroutineScope) {
 
     init {
         installBundledAssets()
+        ensureAstrBotConfig()
     }
 
     fun start(): Boolean {
         if (supervisorJob?.isActive == true) return true
         val entrypoint = File(root, "bin/astrbot-entrypoint")
-        if (!entrypoint.isFile || !entrypoint.canExecute()) return false
+        val proot = File(appContext.applicationInfo.nativeLibraryDir, "libproot.so")
+        val prootLoader = File(appContext.applicationInfo.nativeLibraryDir, "libproot-loader.so")
+        val rootfs = File(root, "rootfs")
+        if (!entrypoint.isFile || !proot.isFile || !prootLoader.isFile || !File(rootfs, "bin/sh").isFile) {
+            return false
+        }
         supervisorJob = scope.launch(Dispatchers.IO) {
             while (isActive) {
                 val launched = runCatching {
-                    ProcessBuilder(entrypoint.absolutePath)
+                    val tempDir = File(root, "tmp").apply { mkdirs() }
+                    val command = listOf(
+                        proot.absolutePath,
+                        "--link2symlink",
+                        "-0",
+                        "-r",
+                        rootfs.absolutePath,
+                        "-b",
+                        "/dev",
+                        "-b",
+                        "/proc",
+                        "-b",
+                        "/sys",
+                        "-b",
+                        "${root.absolutePath}:/astrneko",
+                        "-w",
+                        "/astrneko",
+                        "/bin/sh",
+                        "/astrneko/bin/astrbot-entrypoint",
+                    )
+                    ProcessBuilder(command)
                         .directory(root)
                         .redirectErrorStream(true)
+                        .apply {
+                            environment()["ASTRBOT_ROOT"] = "/astrneko"
+                            environment()["HOME"] = "/astrneko"
+                            environment()["TMPDIR"] = "/astrneko/tmp"
+                            environment()["PROOT_LOADER"] = prootLoader.absolutePath
+                            environment()["PROOT_TMP_DIR"] = tempDir.absolutePath
+                            val loader32 = File(appContext.applicationInfo.nativeLibraryDir, "libproot-loader32.so")
+                            if (loader32.isFile) environment()["PROOT_LOADER_32"] = loader32.absolutePath
+                        }
                         .start()
                 }.getOrNull() ?: break
                 process = launched
@@ -57,13 +94,60 @@ class AstrBotRuntime(context: Context, private val scope: CoroutineScope) {
         process = null
     }
 
-    fun isInstalled(): Boolean = File(root, "bin/astrbot-entrypoint").isFile
+    fun isInstalled(): Boolean {
+        val nativeDir = appContext.applicationInfo.nativeLibraryDir
+        return File(root, "bin/astrbot-entrypoint").isFile &&
+            File(root, "rootfs/bin/sh").isFile &&
+            File(nativeDir, "libproot.so").isFile &&
+            File(nativeDir, "libproot-loader.so").isFile
+    }
 
     private fun installBundledAssets() {
         val bundledRoot = "astrbot"
         val entries = appContext.assets.list(bundledRoot).orEmpty()
         if (entries.isEmpty()) return
         copyAssetTree(appContext.assets, bundledRoot, root)
+    }
+
+    /** Seed the local AstrBot profile with its private reverse-WS QQ adapter. */
+    private fun ensureAstrBotConfig() {
+        val configFile = File(root, "data/cmd_config.json")
+        val isFirstConfig = !configFile.isFile
+        configFile.parentFile?.mkdirs()
+        val config = if (configFile.isFile) {
+            runCatching { JSONObject(configFile.readText()) }.getOrElse { JSONObject() }
+        } else {
+            JSONObject()
+        }
+
+        val platforms = config.optJSONArray("platform") ?: JSONArray()
+        val hasLocalAdapter = (0 until platforms.length()).any { index ->
+            platforms.optJSONObject(index)?.optString("id") == LOCAL_PLATFORM_ID
+        }
+        if (!hasLocalAdapter) {
+            platforms.put(
+                JSONObject()
+                    .put("id", LOCAL_PLATFORM_ID)
+                    .put("type", "aiocqhttp")
+                    .put("enable", true)
+                    .put("ws_reverse_host", "127.0.0.1")
+                    .put("ws_reverse_port", ASTRBOT_ONEBOT_PORT)
+                    .put("ws_reverse_token", ""),
+            )
+        }
+        config.put("platform", platforms)
+
+        if (isFirstConfig) {
+            config.put("config_version", 6)
+            config.put(
+                "dashboard",
+                JSONObject()
+                    .put("enable", true)
+                    .put("host", "127.0.0.1")
+                    .put("port", 6185),
+            )
+        }
+        configFile.writeText(config.toString(2))
     }
 
     private fun copyAssetTree(assets: AssetManager, assetPath: String, destination: File) {
@@ -85,5 +169,7 @@ class AstrBotRuntime(context: Context, private val scope: CoroutineScope) {
 
     private companion object {
         const val RESTART_DELAY_MS = 2_000L
+        const val LOCAL_PLATFORM_ID = "astrneko-local-qq"
+        const val ASTRBOT_ONEBOT_PORT = 6198
     }
 }

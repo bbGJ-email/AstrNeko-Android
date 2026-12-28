@@ -64,4 +64,5 @@ class OneBotProtocolTest {
         assertEquals(42, encoded.getValue("echo").jsonPrimitive.content.toInt())
         assertTrue(encoded.containsKey("data"))
     }
+
 }

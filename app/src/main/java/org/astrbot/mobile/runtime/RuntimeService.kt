@@ -15,6 +15,7 @@ import kotlinx.coroutines.launch
 import org.astrbot.mobile.MainActivity
 import org.astrbot.mobile.R
 import org.astrbot.mobile.protocol.BotRuntime
+import org.astrbot.mobile.protocol.AstrBotReverseWebSocketClient
 import org.astrbot.mobile.protocol.ProtocolBridgeServer
 
 class RuntimeService : Service() {
@@ -22,6 +23,7 @@ class RuntimeService : Service() {
         kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO,
     )
     private var protocolBridge: ProtocolBridgeServer? = null
+    private var astrBotLink: AstrBotReverseWebSocketClient? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private lateinit var qqSessionController: LocalQQSessionController
     private lateinit var astrBotRuntime: AstrBotRuntime
@@ -48,6 +50,8 @@ class RuntimeService : Service() {
                 }
                 protocolBridge?.stop()
                 protocolBridge = null
+                astrBotLink?.stop()
+                astrBotLink = null
                 loginJob?.cancel()
                 BotRuntime.current = null
                 astrBotRuntime.stop()
@@ -110,6 +114,8 @@ class RuntimeService : Service() {
         loginJob?.cancel()
         protocolBridge?.stop()
         protocolBridge = null
+        astrBotLink?.stop()
+        astrBotLink = null
         BotRuntime.current = null
         astrBotRuntime.stop()
         releaseWakeLock()
@@ -127,6 +133,15 @@ class RuntimeService : Service() {
             bridge.start(serviceScope, version)
             acquireWakeLock()
             val astrBotReady = astrBotRuntime.start()
+            if (astrBotReady) {
+                val link = astrBotLink ?: AstrBotReverseWebSocketClient(bridge).also {
+                    astrBotLink = it
+                }
+                link.start(serviceScope)
+            } else {
+                astrBotLink?.stop()
+                astrBotLink = null
+            }
             val endpoint = if (version == ProtocolVersion.ONEBOT_11) {
                 "ws://127.0.0.1:6199/ws"
             } else {

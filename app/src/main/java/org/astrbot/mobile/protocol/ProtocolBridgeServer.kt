@@ -97,6 +97,13 @@ class ProtocolBridgeServer(
         }
     }
 
+    /** Encode one inbound QQ message as the internal AstrBot OneBot 11 event. */
+    internal fun serializeAstrBotEvent(bot: AbstractBot, message: BotIncomingMessage): String =
+        json.encodeToString(
+            JsonElement.serializer(),
+            oneBot11Message(bot, message),
+        )
+
     @Synchronized
     fun stop() {
         botWatchJob?.cancel()
@@ -116,76 +123,51 @@ class ProtocolBridgeServer(
         try {
             for (frame in incoming) {
                 if (frame !is Frame.Text) continue
-                val response = try {
-                    val request = json.parseToJsonElement(frame.readText()) as? JsonObject
-                        ?: throw badRequest("动作请求必须是 JSON 对象")
-                    try {
-                        when (version) {
-                            ProtocolVersion.ONEBOT_11 -> handleOneBot11(request)
-                            ProtocolVersion.ONEBOT_12 -> handleOneBot12(request)
-                        }
-                    } catch (error: ActionFailure) {
-                        actionResponse(
-                            version = version,
-                            status = "failed",
-                            retcode = error.retcode(version),
-                            message = error.message,
-                            echo = request["echo"],
-                        )
-                    } catch (error: kotlinx.coroutines.CancellationException) {
-                        throw error
-                    } catch (error: Throwable) {
-                        actionResponse(
-                            version = version,
-                            status = "failed",
-                            retcode = if (version == ProtocolVersion.ONEBOT_12) RETCODE_INTERNAL_ERROR else RETCODE_ONEBOT_11_INTERNAL,
-                            message = error.message ?: "动作处理器内部错误",
-                            echo = request["echo"],
-                        )
-                    }
-                } catch (error: kotlinx.coroutines.CancellationException) {
-                    throw error
-                } catch (error: Throwable) {
-                    actionResponse(
-                        version = version,
-                        status = "failed",
-                        retcode = if (version == ProtocolVersion.ONEBOT_12) RETCODE_BAD_REQUEST else RETCODE_ONEBOT_11_BAD_REQUEST,
-                        message = error.message ?: "无效 JSON 请求",
-                    )
-                }
-                client.send(json.encodeToString(JsonElement.serializer(), response))
+                client.send(handleActionText(version, frame.readText()))
             }
         } finally {
             clients -= client
         }
     }
 
-    private suspend fun handleOneBot11(request: JsonObject): JsonObject {
-        val action = request.string("action") ?: throw badRequest("缺少或无效的 action")
-        val params = request["params"]?.let { it as? JsonObject ?: throw badRequest("params 必须是对象") }
-            ?: JsonObject(emptyMap())
-        val result = executeAction(action, params, ProtocolVersion.ONEBOT_11)
-        return actionResponse(
-            version = ProtocolVersion.ONEBOT_11,
-            status = "ok",
-            retcode = 0,
-            data = result,
-            echo = request["echo"],
-        )
-    }
-
-    private suspend fun handleOneBot12(request: JsonObject): JsonObject {
-        val action = request.string("action") ?: throw badRequest("缺少或无效的 action")
-        val params = request["params"]?.let { it as? JsonObject ?: throw badRequest("params 必须是对象") }
-            ?: JsonObject(emptyMap())
-        val result = executeAction(action, params, ProtocolVersion.ONEBOT_12)
-        return actionResponse(
-            version = ProtocolVersion.ONEBOT_12,
-            status = "ok",
-            retcode = 0,
-            data = result,
-            echo = request["echo"],
-        )
+    internal suspend fun handleActionText(version: ProtocolVersion, text: String): String {
+        var request: JsonObject? = null
+        val response = try {
+            val parsed = json.parseToJsonElement(text) as? JsonObject
+                ?: throw badRequest("动作请求必须是 JSON 对象")
+            request = parsed
+            val action = parsed.string("action") ?: throw badRequest("缺少或无效的 action")
+            val params = parsed["params"]?.let {
+                it as? JsonObject ?: throw badRequest("params 必须是对象")
+            } ?: JsonObject(emptyMap())
+            val result = executeAction(action, params, version)
+            actionResponse(
+                version = version,
+                status = "ok",
+                retcode = 0,
+                data = result,
+                echo = parsed["echo"],
+            )
+        } catch (error: kotlinx.coroutines.CancellationException) {
+            throw error
+        } catch (error: ActionFailure) {
+            actionResponse(
+                version = version,
+                status = "failed",
+                retcode = error.retcode(version),
+                message = error.message,
+                echo = request?.get("echo"),
+            )
+        } catch (error: Throwable) {
+            actionResponse(
+                version = version,
+                status = "failed",
+                retcode = if (version == ProtocolVersion.ONEBOT_12) RETCODE_INTERNAL_ERROR else RETCODE_ONEBOT_11_INTERNAL,
+                message = error.message ?: "动作处理器内部错误",
+                echo = request?.get("echo"),
+            )
+        }
+        return json.encodeToString(JsonElement.serializer(), response)
     }
 
     private suspend fun executeAction(

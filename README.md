@@ -23,10 +23,13 @@ platform and build tools before assembling the debug APK.
 ## Runtime and local QQ signer
 
 The foreground service owns the protocol bridge, Android Keystore session vault,
-and the app-private AstrBot userspace supervisor. If `files/astrbot/bin/astrbot-entrypoint`
-exists, it is started and restarted after an unexpected exit. Development APKs
-without that payload keep the local OneBot endpoint available and show AstrBot as
-degraded.
+and AstrBot supervisor. AstrBot requires an ARM64 Linux rootfs plus Android-packaged
+PRoot/loader libraries; the supervisor starts it only when all runtime artifacts
+are present and restarts the guest process after an unexpected exit. The built-in
+AstrBot `aiocqhttp` adapter listens on `127.0.0.1:6198` for the app's internal
+OneBot 11 reverse-WebSocket client. The user-selected public OneBot 11/12 endpoint
+is served separately on port 6199. Development APKs without the rootfs/PRoot
+payload keep the public protocol endpoint available and report AstrBot as degraded.
 
 Acidify receives an `AndroidSignProvider` through Java `ServiceLoader`. The
 release signer package is injected into the APK as a local provider; the app does
