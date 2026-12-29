@@ -24,7 +24,9 @@ jobs:
           yes | "$SDKMANAGER" --licenses > /dev/null || true
           "$SDKMANAGER" "platforms;android-37.2" "build-tools;37.0.0"
       - name: Build debug APK
-        run: ./gradlew --no-daemon :app:assembleDebug
+        run: |
+          chmod +x ./gradlew
+          ./gradlew --no-daemon :app:assembleDebug
       - uses: actions/upload-artifact@v4
         with:
           name: astrbot-mobile-debug
