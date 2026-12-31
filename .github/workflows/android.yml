@@ -2,7 +2,29 @@ name: Android build
 
 on:
   push:
+    paths:
+      - "app/**"
+      - "vendor/**"
+      - "scripts/**"
+      - ".github/runtime/**"
+      - "build.gradle.kts"
+      - "settings.gradle.kts"
+      - "gradle.properties"
+      - "gradle/**"
+      - "gradlew"
+      - "gradlew.bat"
   pull_request:
+    paths:
+      - "app/**"
+      - "vendor/**"
+      - "scripts/**"
+      - ".github/runtime/**"
+      - "build.gradle.kts"
+      - "settings.gradle.kts"
+      - "gradle.properties"
+      - "gradle/**"
+      - "gradlew"
+      - "gradlew.bat"
   workflow_dispatch:
 
 jobs:
