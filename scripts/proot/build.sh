@@ -21,15 +21,41 @@ NDK="${ANDROID_NDK_HOME:-${ANDROID_HOME:-}/ndk/${NDK_VERSION:-29.0.14206865}}"
 
 [ -d "$NDK" ] || { echo "NDK not found at '$NDK'; set ANDROID_NDK_HOME" >&2; exit 1; }
 case "$(uname -s)" in
-  MINGW*|MSYS*|CYGWIN*) HOST=windows-x86_64; EXE=.exe; CURL_EXTRA=(--ssl-no-revoke) ;;
-  Darwin) HOST=darwin-x86_64; EXE= ;;
-  *) HOST=linux-x86_64; EXE=; CURL_EXTRA=() ;;
+  MINGW*|MSYS*|CYGWIN*) HOST=windows-x86_64; EXE=.exe; CURL_EXTRA=(--ssl-no-revoke); WINDOWS=1 ;;
+  Darwin) HOST=darwin-x86_64; EXE=; CURL_EXTRA=(); WINDOWS=0 ;;
+  *) HOST=linux-x86_64; EXE=; CURL_EXTRA=(); WINDOWS=0 ;;
 esac
 BIN="$NDK/toolchains/llvm/prebuilt/$HOST/bin"
 CLANG="$BIN/clang$EXE"
 AR="$BIN/llvm-ar$EXE"
 NM="$BIN/llvm-nm$EXE"
 STRIP="$BIN/llvm-strip$EXE"
+
+native_path() {
+  if [ "$WINDOWS" -eq 1 ]; then cygpath -w "$1"; else printf '%s' "$1"; fi
+}
+
+native_arg() {
+  case "$1" in
+    -I/*) printf '%s%s' "-I" "$(native_path "${1#-I}")" ;;
+    -isystem/*) printf '%s%s' "-isystem" "$(native_path "${1#-isystem}")" ;;
+    /*) native_path "$1" ;;
+    *) printf '%s' "$1" ;;
+  esac
+}
+
+run_native() {
+  local tool=$1
+  shift
+  if [ "$WINDOWS" -eq 1 ]; then
+    local args=()
+    local arg
+    for arg in "$@"; do args+=("$(native_arg "$arg")"); done
+    MSYS2_ARG_CONV_EXCL='*' "$tool" "${args[@]}"
+  else
+    "$tool" "$@"
+  fi
+}
 
 sha256() {
   if command -v sha256sum >/dev/null; then sha256sum "$1" | cut -d' ' -f1
@@ -63,8 +89,18 @@ compile() {
   local flags=()
   while [ "$1" != -- ]; do flags+=("$1"); shift; done
   shift
-  mkdir -p "$(dirname "$2")"
-  "$CLANG" --target="$target" "${flags[@]}" -c "$1" -o "$2"
+  local source=$1 output=$2 preprocessed=""
+  mkdir -p "$(dirname "$output")"
+  if [[ "$source" == *.S ]]; then
+    preprocessed="$(dirname "$output")/$(basename "$output" .o)-preprocessed.s"
+    run_native "$CLANG" --target="$target" "${flags[@]}" -E -P -x assembler-with-cpp "$source" -o "$preprocessed"
+    run_native "$CLANG" -cc1as -triple "$target" -filetype obj "$preprocessed" -o "$output"
+    rm -f "$preprocessed"
+  elif [[ "$source" == *.s ]]; then
+    run_native "$CLANG" -cc1as -triple "$target" -filetype obj "$source" -o "$output"
+  else
+    run_native "$CLANG" --target="$target" "${flags[@]}" -c "$source" -o "$output"
+  fi
 }
 
 build_loader() {
@@ -74,7 +110,7 @@ build_loader() {
   local cflags=(-D_FILE_OFFSET_BITS=64 -D_GNU_SOURCE -I"$P" -O2 -fPIC -ffreestanding $(arch_macro "$target" LOADER_ARCH_CFLAGS))
   compile "$target" "${cflags[@]}" -- "$P/loader/loader.c" "$dir/loader.o"
   compile "$target" "${cflags[@]}" -- "$P/loader/assembly.S" "$dir/assembly.o"
-  "$CLANG" --target="$target" -static -nostdlib \
+  run_native "$CLANG" --target="$target" -static -nostdlib \
     -Wl,--build-id=none,-Ttext="$addr",--rosegment,-z,noexecstack \
     -o "$out" "$dir/loader.o" "$dir/assembly.o"
 }
@@ -90,7 +126,7 @@ cp "$HERE/talloc-config.h" "$B/include/config.h"
 compile "$target" -O2 -D_GNU_SOURCE -D__STDC_WANT_LIB_EXT1__=1 -I"$B/include" -I"$T/lib/replace" -I"$T" -w \
   -- "$T/talloc.c" "$B/talloc/talloc.o"
 compile "$target" -O2 -- "$HERE/talloc-compat.c" "$B/talloc/compat.o"
-"$AR" rcs "$B/libtalloc.a" "$B/talloc/talloc.o" "$B/talloc/compat.o"
+run_native "$AR" rcs "$B/libtalloc.a" "$B/talloc/talloc.o" "$B/talloc/compat.o"
 
 {
   echo "#ifndef BUILD_H"
@@ -98,7 +134,7 @@ compile "$target" -O2 -- "$HERE/talloc-compat.c" "$B/talloc/compat.o"
   echo "#undef VERSION"
   echo "#define VERSION \"$PROOT_VERSION\""
   for feature in process_vm seccomp_filter; do
-    if "$CLANG" --target="$target" -D_GNU_SOURCE -I"$P" "$P/.check_$feature.c" -o "$B/check_$feature" >/dev/null 2>&1; then
+    if run_native "$CLANG" --target="$target" -D_GNU_SOURCE -I"$P" "$P/.check_$feature.c" -o "$B/check_$feature" >/dev/null 2>&1; then
       echo "#define HAVE_$(echo "$feature" | tr a-z A-Z)"
     fi
   done
@@ -122,16 +158,16 @@ done
 
 build_loader "$target" "$B/loader"
 build_loader "$target32" "$B/loader32"
-pw=$("$NM" "$B/loader" | awk '$3 == "pokedata_workaround" { print $1 }')
-st=$("$NM" "$B/loader" | awk '$3 == "_start" { print $1 }')
+pw=$(run_native "$NM" "$B/loader" | awk '$3 == "pokedata_workaround" { print $1 }')
+st=$(run_native "$NM" "$B/loader" | awk '$3 == "_start" { print $1 }')
 printf '#include <unistd.h>\nconst ssize_t offset_to_pokedata_workaround=%d;\n' \
   $(( 16#$pw - 16#$st )) > "$B/loader-info.c"
 compile "$target" "${cflags[@]}" -- "$B/loader-info.c" "$B/obj/loader/loader-info.o"
 objs+=("$B/obj/loader/loader-info.o")
 
-"$CLANG" --target="$target" -static -o "$B/proot" "${objs[@]}" "$B/libtalloc.a" -Wl,-z,noexecstack
+run_native "$CLANG" --target="$target" -static -o "$B/proot" "${objs[@]}" "$B/libtalloc.a" -Wl,-z,noexecstack
 mkdir -p "$JNILIBS/$ABI"
-"$STRIP" -o "$JNILIBS/$ABI/libproot.so" "$B/proot"
-"$STRIP" -o "$JNILIBS/$ABI/libproot-loader.so" "$B/loader"
-"$STRIP" -o "$JNILIBS/$ABI/libproot-loader32.so" "$B/loader32"
+run_native "$STRIP" -o "$JNILIBS/$ABI/libproot.so" "$B/proot"
+run_native "$STRIP" -o "$JNILIBS/$ABI/libproot-loader.so" "$B/loader"
+run_native "$STRIP" -o "$JNILIBS/$ABI/libproot-loader32.so" "$B/loader32"
 ls -lh "$JNILIBS/$ABI"

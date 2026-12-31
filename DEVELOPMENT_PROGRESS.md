@@ -1,41 +1,35 @@
 # AstrBot Mobile 开发进度记录
 
-更新时间：2026-12-29 00:24（Asia/Shanghai）
+更新时间：2026-12-31 10:08（Asia/Shanghai）
 
 ## 当前状态
 
-本轮工作已暂停，工作区和本记录保留，明天从 PRoot 构建修复继续。项目分支为 `milestone/android-onebot-core`，已推送到私有仓库 `https://github.com/bbGJ-email/AstrNeko-Android.git`；最近一次远端同步的合并提交为 `b0dfea03ec0bbaa70cda2d43c89ce244b893c74b`。本轮新增的 PRoot/rootfs 代码尚未提交或推送。
+项目分支为 `milestone/android-onebot-core`，远端为私有仓库 `https://github.com/bbGJ-email/AstrNeko-Android.git`。核心 Android/OneBot/AstrBot 连接代码已完成；当前工作集中在 ARM64 PRoot 原生库、AstrBot rootfs 资产和可安装 Release 验证包。rootfs 需要 GitHub Actions 的 ARM64 buildx 环境生成，本机 Docker Desktop Linux 引擎仍不可用。
 
 ## 已完成并已验证
 
 - Compose 管理界面、前台值守服务、Keystore AES/GCM 会话保存、Acidify AndroidBot 登录控制器、OneBot 11/12 WebSocket bridge 已落盘。
-- AstrBot 内部连接使用 OneBot 11 反向 WS `127.0.0.1:6198`；公共 OneBot 端点是 `127.0.0.1:6199/ws` 或 `/onebot/v12`，同一账号只启用一个方言。
-- AstrBot supervisor 已使用 PRoot 命令行启动 app-private ARM64 rootfs；缺少 payload 时明确显示 degraded，不宣称已运行。
-- 新增 `app/src/main/java/org/astrbot/mobile/runtime/RootfsArchiveInstaller.kt`：首启读取 `assets/astrbot/rootfs-arm64.tar.gz`，在 app-private 目录安全解压，检查 tar 路径和 symlink 不越界，并要求 `rootfs/bin/sh` 存在。
-- 新增 `scripts/proot/build.sh`、`scripts/proot/talloc-config.h`、`scripts/proot/talloc-compat.c`、`scripts/proot/README.md`，固定 PRoot `5.1.107.96`、talloc `2.5.0`、SHA-256 和 Android NDK `29.0.14206865`。
-- `app/build.gradle.kts` 已配置 NDK 版本、`arm64-v8a` ABI 和 `useLegacyPackaging=true`；`NOTICE.md` 已记录 PRoot/talloc/Tessera 构建配方许可证。
-- `.github/workflows/android.yml` 已配置 SDK/NDK 安装、PRoot 编译、Docker buildx ARM64 rootfs 生成、rootfs 资产复制和 Debug APK/运行包 artifact 上传。
-- 本机 NDK 已从官方 `android-ndk-r29-windows.zip` 解压完成，`source.properties` 已存在。
-- 当前代码执行 `:app:clean :app:assembleDebug` 成功（Gradle 9.6.1 本地发行版），Debug APK 约 17 MB；`apksigner` 验证 v2=true，证书为 Android Debug，SHA-256 `13fa00c9ee4e4228370d54b6ad59ecfc6af6c590a5967b7da9145b2ba408e56d`。该包未包含 rootfs/PRoot 原生库，属于开发验证包。
+- AstrBot 使用 OneBot 11 反向 WS `127.0.0.1:6198`；公共 OneBot 端点是 `127.0.0.1:6199/ws` 或 `/onebot/v12`，同一账号只启用一个方言。
+- `RootfsArchiveInstaller` 会在首启安全解压可选 `assets/astrbot/rootfs-arm64.tar.gz`，并要求 `rootfs/bin/sh` 存在；缺少 rootfs 时 UI 明确显示 degraded。
+- `scripts/proot/build.sh` 固定 Termux PRoot `5.1.107.96`、talloc `2.5.0`、SHA-256 和 Android NDK `29.0.14206865`。Windows MSYS 路径转换和 clang 汇编临时文件兼容已修复：C 源用 clang 编译，`.S`/`.s` 用预处理后 `clang -cc1as` 生成对象。
+- 本机 PRoot 构建成功，输出：`libproot.so` 673,296 bytes、`libproot-loader.so` 17,728 bytes、`libproot-loader32.so` 5,508 bytes；三者已进入 `app/src/main/jniLibs/arm64-v8a/`。
+- `:app:assembleRelease` 成功（Gradle 9.6.1），输出 `app/build/outputs/apk/release/app-release.apk`，13,333,489 bytes。`apksigner` 验证 v2=true，Android Debug 证书 SHA-256 `13fa00c9ee4e4228370d54b6ad59ecfc6af6c590a5967b7da9145b2ba408e56d`。APK 内已确认包含三个 `lib/arm64-v8a/libproot*.so` 和 `assets/astrbot/bin/astrbot-entrypoint`。
+- Release 变体当前使用本机标准 debug keystore 作为可安装验证签名；正式发布前应换成项目私钥。CI 已配置同时产出 debug 和 release-candidate artifact。
+- GitHub Actions 已配置 SDK 37.2、build-tools 37.0.0、NDK 29.0.14206865、PRoot 编译、Docker buildx `linux/arm64` rootfs、APK 构建和 artifact 上传。
 
-## 本轮最后卡点
+## 未完成项与限制
 
-首次本地 PRoot 构建因 Windows Schannel 报错 `CRYPT_E_NO_REVOCATION_CHECK`，脚本已加入 Windows `--ssl-no-revoke` 重试；重试继续到 talloc 编译时失败，真实错误为：
-
-```text
-fatal error: 'replace.h' file not found
-```
-
-原因：talloc 源码需要由 `lib/replace` 生成/提供 `replace.h`，当前脚本只放入了简化 `config.h`，还没有完成这一步。下一次先修正 talloc 的 cross-build（生成/包含 `replace.h` 与需要的 replace 源），再执行 `scripts/proot/build.sh`。
+- 本机没有可用的 Docker Linux engine，不能在本机生成 ARM64 Ubuntu/Python 3.12 rootfs；CI workflow 会负责生成 `rootfs-arm64.tar.gz` 并打进构建工作区。
+- 尚未在真实 Android 设备完成 QQ 登录、前台/后台存活、私聊/群聊和 OB11/OB12 round-trip；当前 ADB 也不可用。
+- GitHub SSH 端口不可用，使用 HTTPS + Git Credential Manager 推送。
 
 ## 远端与订单
 
-- GitHub SSH 22/443 仍不可用；HTTPS + Git Credential Manager 已可用，不能 force-push。
-- kehu 订单 ID `3`（订单号 `XZ1797940766032de73`）保持 `进行中`。客户可见说明应保持简短：已完成核心功能与阶段性代码同步，正在完善安装包运行环境，完成验证后交付测试包。
+- 当前本地包含上一阶段未推送提交以及本轮 PRoot/CI/Release 改动，提交检查通过后推送到 `milestone/android-onebot-core`，不改写 `main`。
+- kehu 订单 ID `3`（订单号 `XZ1797940766032de73`）保持 `进行中`；客户可见说明保持简短：核心功能已完成，正在完善运行环境并验证安装包，完成后交付测试包。
 
-## 明天继续顺序
+## 下一步
 
-1. 修复 talloc/PRoot 本地与 CI 构建，生成 `libproot.so`、`libproot-loader.so`、`libproot-loader32.so`。
-2. 在 Docker ARM64 rootfs 中安装 Python 3.12、AstrBot v4.30.5 及 requirements，验证 `bin/sh` 和 `/opt/astrbot/.venv/bin/astrbot`。
-3. 将已验证改动提交并推送 milestone 分支；重新构建带运行包的 APK artifact。
-4. 再做真实设备的前台后台、QQ 登录、私聊/群聊与 OB11/OB12 round-trip 验证，并更新订单。
+1. 提交并推送本轮 PRoot/Release/CI 修复。
+2. 触发 GitHub Actions，生成带 ARM64 rootfs 的 APK artifact，并检查 workflow 结果。
+3. 下载/发布可交付 APK；待用户安装到 ARM64 Android 设备后完成真实 QQ 和协议 round-trip 验证，再更新订单为已完成。

@@ -29,12 +29,16 @@ jobs:
             -f .github/runtime/Dockerfile.arm64 \
             --output type=local,dest=runtime-out .
           cp runtime-out/rootfs-arm64.tar.gz app/src/main/assets/astrbot/rootfs-arm64.tar.gz
-      - name: Build debug APK
-        run: ./gradlew --no-daemon :app:assembleDebug
+      - name: Build debug and release-candidate APKs
+        run: ./gradlew --no-daemon :app:assembleDebug :app:assembleRelease
       - uses: actions/upload-artifact@v4
         with:
           name: astrbot-mobile-debug
           path: app/build/outputs/apk/debug/*.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: astrbot-mobile-release-candidate
+          path: app/build/outputs/apk/release/*.apk
       - uses: actions/upload-artifact@v4
         with:
           name: astrbot-mobile-runtime
