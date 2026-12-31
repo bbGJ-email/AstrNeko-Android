@@ -1,6 +1,7 @@
 package org.astrbot.mobile.runtime
 
 import android.content.res.AssetManager
+import android.util.Log
 import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -10,7 +11,10 @@ import java.util.zip.GZIPInputStream
 
 /** Installs the release-managed ARM64 Linux userspace into app-private storage. */
 internal object RootfsArchiveInstaller {
+    private const val TAG = "AstrBotRootfs"
     private const val BLOCK_SIZE = 512
+    private const val END_OF_ARCHIVE_BLOCKS = 2
+    private const val BASE_256_FLAG = 0x80
     private const val ARCHIVE_NAME = "astrbot/rootfs-arm64.tar.gz"
 
     fun installIfPresent(assets: AssetManager, destination: File): Boolean {
@@ -27,7 +31,8 @@ internal object RootfsArchiveInstaller {
             if (target.exists()) target.deleteRecursively()
             check(installed.renameTo(target)) { "Unable to move extracted AstrBot rootfs into place" }
             true
-        } catch (_: Throwable) {
+        } catch (error: Exception) {
+            Log.w(TAG, "Unable to install the bundled AstrBot rootfs", error)
             staging.deleteRecursively()
             false
         }
@@ -37,9 +42,19 @@ internal object RootfsArchiveInstaller {
         destination.mkdirs()
         GZIPInputStream(BufferedInputStream(input)).use { gzip ->
             val header = ByteArray(BLOCK_SIZE)
+            var trailingZeroBlocks = 0
             while (true) {
-                if (!readHeader(gzip, header)) return
-                if (header.all { it == 0.toByte() }) return
+                if (!readHeader(gzip, header)) {
+                    Log.w(TAG, "tar archive ended without a complete end-of-archive marker")
+                    return
+                }
+                if (header.all { it == 0.toByte() }) {
+                    // The end-of-archive marker is two consecutive zero blocks.
+                    trailingZeroBlocks++
+                    if (trailingZeroBlocks == END_OF_ARCHIVE_BLOCKS) return
+                    continue
+                }
+                trailingZeroBlocks = 0
                 val name = tarName(header)
                 require(name.isNotBlank()) { "tar entry has no name" }
                 val output = safeEntry(destination, name)
@@ -100,8 +115,18 @@ internal object RootfsArchiveInstaller {
         return bytes.copyOfRange(offset, end).toString(Charsets.UTF_8)
     }
 
-    private fun tarOctal(bytes: ByteArray, offset: Int, length: Int): Long =
-        tarString(bytes, offset, length).trim().ifBlank { "0" }.trimStart('0').ifBlank { "0" }.toLong(8)
+    private fun tarOctal(bytes: ByteArray, offset: Int, length: Int): Long {
+        val first = bytes[offset].toInt() and 0xFF
+        if (first and BASE_256_FLAG != 0) {
+            // GNU base-256 encoding: high bit marks the encoding, the rest is big-endian.
+            var value = (first and 0x7F).toLong()
+            for (index in offset + 1 until offset + length) {
+                value = (value shl 8) or (bytes[index].toLong() and 0xFFL)
+            }
+            return value
+        }
+        return tarString(bytes, offset, length).trim().ifBlank { "0" }.trimStart('0').ifBlank { "0" }.toLong(8)
+    }
 
     private fun readHeader(input: InputStream, buffer: ByteArray): Boolean {
         var offset = 0

@@ -37,7 +37,8 @@ android {
     buildTypes {
         getByName("release") {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("debug")
+            // Release artifacts are signed by the release workflow with the dedicated
+            // ANDROID_KEYSTORE_* secrets; never sign a release build with the debug keystore.
         }
     }
 

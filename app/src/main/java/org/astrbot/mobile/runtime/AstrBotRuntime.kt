@@ -3,8 +3,10 @@ package org.astrbot.mobile.runtime
 import android.content.Context
 import android.content.res.AssetManager
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -26,14 +28,21 @@ class AstrBotRuntime(context: Context, private val scope: CoroutineScope) {
     @Volatile
     private var process: Process? = null
 
-    init {
+    /**
+     * Copying the bundled assets and unpacking the rootfs archive can be hundreds of megabytes
+     * of I/O, so the installation runs on a background dispatcher instead of the caller's thread
+     * (the service constructs this class on the main thread).
+     */
+    private val installJob: Deferred<Boolean> = scope.async(Dispatchers.IO) {
         installBundledAssets()
-        RootfsArchiveInstaller.installIfPresent(appContext.assets, root)
+        val installed = RootfsArchiveInstaller.installIfPresent(appContext.assets, root)
         ensureAstrBotConfig()
+        installed
     }
 
-    fun start(): Boolean {
+    suspend fun start(): Boolean {
         if (supervisorJob?.isActive == true) return true
+        if (!installJob.await()) return false
         val entrypoint = File(root, "bin/astrbot-entrypoint")
         val proot = File(appContext.applicationInfo.nativeLibraryDir, "libproot.so")
         val prootLoader = File(appContext.applicationInfo.nativeLibraryDir, "libproot-loader.so")

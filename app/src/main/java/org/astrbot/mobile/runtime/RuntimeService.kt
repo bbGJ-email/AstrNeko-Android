@@ -127,48 +127,53 @@ class RuntimeService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     private fun startProtocolBridge() {
-        val version = RuntimeState.snapshot.value.protocolVersion
-        try {
-            val bridge = protocolBridge ?: ProtocolBridgeServer().also { protocolBridge = it }
-            bridge.start(serviceScope, version)
-            acquireWakeLock()
-            val astrBotReady = astrBotRuntime.start()
-            if (astrBotReady) {
-                val link = astrBotLink ?: AstrBotReverseWebSocketClient(bridge).also {
-                    astrBotLink = it
+        // AstrBotRuntime.start() awaits the background payload installation, so the whole
+        // bring-up runs in the service scope instead of the main thread.
+        serviceScope.launch {
+            val version = RuntimeState.snapshot.value.protocolVersion
+            try {
+                val bridge = protocolBridge ?: ProtocolBridgeServer().also { protocolBridge = it }
+                bridge.start(serviceScope, version)
+                acquireWakeLock()
+                val astrBotReady = astrBotRuntime.start()
+                if (astrBotReady) {
+                    val link = astrBotLink ?: AstrBotReverseWebSocketClient(bridge).also {
+                        astrBotLink = it
+                    }
+                    link.start(serviceScope)
+                } else {
+                    astrBotLink?.stop()
+                    astrBotLink = null
                 }
-                link.start(serviceScope)
-            } else {
-                astrBotLink?.stop()
-                astrBotLink = null
+                val endpoint = if (version == ProtocolVersion.ONEBOT_11) {
+                    "ws://127.0.0.1:6199/ws"
+                } else {
+                    "ws://127.0.0.1:6199/onebot/v12"
+                }
+                RuntimeState.update {
+                    it.copy(
+                        serviceRunning = true,
+                        astrBot = if (astrBotReady) ComponentState.READY else ComponentState.DEGRADED,
+                        qqProtocol = if (BotRuntime.current?.isLoggedIn == true) ComponentState.READY else ComponentState.DEGRADED,
+                        detail = if (astrBotReady) {
+                            "AstrBot 与 OneBot 端点已启动 $endpoint；等待本地 QQ 会话登录"
+                        } else {
+                            "OneBot 端点已监听 $endpoint；AstrBot userspace 尚未安装，等待本地 QQ 会话登录"
+                        },
+                    )
+                }
+                updateNotification("OneBot 端点已启动，等待 QQ 登录")
+            } catch (error: Throwable) {
+                if (error is kotlinx.coroutines.CancellationException) throw error
+                RuntimeState.update {
+                    it.copy(
+                        serviceRunning = true,
+                        qqProtocol = ComponentState.FAILED,
+                        detail = "OneBot 服务启动失败：${error.message ?: error::class.simpleName}",
+                    )
+                }
+                updateNotification("协议服务启动失败")
             }
-            val endpoint = if (version == ProtocolVersion.ONEBOT_11) {
-                "ws://127.0.0.1:6199/ws"
-            } else {
-                "ws://127.0.0.1:6199/onebot/v12"
-            }
-            RuntimeState.update {
-                it.copy(
-                    serviceRunning = true,
-                    astrBot = if (astrBotReady) ComponentState.READY else ComponentState.DEGRADED,
-                    qqProtocol = if (BotRuntime.current?.isLoggedIn == true) ComponentState.READY else ComponentState.DEGRADED,
-                    detail = if (astrBotReady) {
-                        "AstrBot 与 OneBot 端点已启动 $endpoint；等待本地 QQ 会话登录"
-                    } else {
-                        "OneBot 端点已监听 $endpoint；AstrBot userspace 尚未安装，等待本地 QQ 会话登录"
-                    },
-                )
-            }
-            updateNotification("OneBot 端点已启动，等待 QQ 登录")
-        } catch (error: Throwable) {
-            RuntimeState.update {
-                it.copy(
-                    serviceRunning = true,
-                    qqProtocol = ComponentState.FAILED,
-                    detail = "OneBot 服务启动失败：${error.message ?: error::class.simpleName}",
-                )
-            }
-            updateNotification("协议服务启动失败")
         }
     }
 
