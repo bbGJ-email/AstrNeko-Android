@@ -96,6 +96,12 @@ class RootfsArchiveInstallerTest {
             .toByteArray()
             .copyInto(header, destinationOffset = 124)
         header[156] = typeFlag.code.toByte()
+        // 标准 tar 头校验和：计算时把 chksum 字段视为 8 个空格，求和后写成 6 位八进制 + NUL + 空格。
+        java.util.Arrays.fill(header, 148, 156, ' '.code.toByte())
+        val checksum = header.sumOf { it.toInt() and 0xFF }
+        (java.lang.Long.toOctalString(checksum.toLong()).padStart(6, '0') + "\u0000 ")
+            .toByteArray()
+            .copyInto(header, destinationOffset = 148)
         output.write(header)
         output.write(content)
         output.write(ByteArray((512 - content.size % 512) % 512))
