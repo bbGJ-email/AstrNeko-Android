@@ -5,6 +5,8 @@ import java.io.ByteArrayOutputStream
 import java.nio.file.Files
 import java.util.zip.GZIPOutputStream
 import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -42,16 +44,61 @@ class RootfsArchiveInstallerTest {
         }
     }
 
-    private fun tarArchive(): ByteArray = ByteArrayOutputStream().also { output ->
+    @Test
+    fun treatsNulTypeFlagAsRegularFile() {
+        val destination = Files.createTempDirectory("astrbot-rootfs-nul-type-test").toFile()
+        try {
+            RootfsArchiveInstaller.extractTarArchive(
+                ByteArrayInputStream(tarArchive(typeFlag = '\u0000')),
+                destination,
+            )
+
+            val shell = destination.resolve("bin/sh")
+            assertTrue(shell.isFile)
+            assertArrayEquals(payload, shell.readBytes())
+        } finally {
+            destination.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun rejectsEntriesThatEscapeTheRootfs() {
+        assertRejected("astrbot-rootfs-dotdot-test", tarArchive(name = "../escape.sh"))
+    }
+
+    @Test
+    fun rejectsEntriesWithAbsolutePaths() {
+        assertRejected("astrbot-rootfs-absolute-test", tarArchive(name = "/etc/passwd"))
+    }
+
+    private fun assertRejected(prefix: String, archive: ByteArray) {
+        val destination = Files.createTempDirectory(prefix).toFile()
+        val escaped = destination.parentFile.resolve("escape.sh")
+        try {
+            assertThrows(IllegalArgumentException::class.java) {
+                RootfsArchiveInstaller.extractTarArchive(ByteArrayInputStream(archive), destination)
+            }
+            assertFalse(escaped.exists())
+        } finally {
+            destination.deleteRecursively()
+            escaped.delete()
+        }
+    }
+
+    private fun tarArchive(
+        name: String = "bin/sh",
+        typeFlag: Char = '0',
+        content: ByteArray = payload,
+    ): ByteArray = ByteArrayOutputStream().also { output ->
         val header = ByteArray(512)
-        "bin/sh".toByteArray().copyInto(header)
-        (java.lang.Long.toOctalString(payload.size.toLong()).padStart(11, '0') + "\u0000")
+        name.toByteArray().copyInto(header)
+        (java.lang.Long.toOctalString(content.size.toLong()).padStart(11, '0') + "\u0000")
             .toByteArray()
             .copyInto(header, destinationOffset = 124)
-        header[156] = '0'.code.toByte()
+        header[156] = typeFlag.code.toByte()
         output.write(header)
-        output.write(payload)
-        output.write(ByteArray((512 - payload.size % 512) % 512))
+        output.write(content)
+        output.write(ByteArray((512 - content.size % 512) % 512))
         output.write(ByteArray(1024))
     }.toByteArray()
 }

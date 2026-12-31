@@ -2,113 +2,55 @@ name: Android build
 
 on:
   push:
-    paths:
-      - "app/**"
-      - "vendor/**"
-      - "scripts/**"
-      - ".github/runtime/**"
-      - "src/**"
-      - "**/src/**"
-      - "build.gradle.kts"
-      - "settings.gradle.kts"
-      - "gradle.properties"
-      - "gradle/**"
-      - "gradlew"
-      - "gradlew.bat"
-      - "**/*.kt"
-      - "**/*.java"
-      - "**/*.kts"
-      - "**/*.gradle"
-      - "**/*.swift"
-      - "**/*.dart"
-      - "**/*.ts"
-      - "**/*.tsx"
-      - "**/*.js"
-      - "**/*.jsx"
-      - "**/*.mjs"
-      - "**/*.cjs"
-      - "**/*.py"
-      - "**/*.go"
-      - "**/*.rs"
-      - "**/*.c"
-      - "**/*.cc"
-      - "**/*.cpp"
-      - "**/*.h"
-      - "**/*.hpp"
-      - "**/*.cs"
-      - "**/*.rb"
-      - "**/*.php"
-      - "**/*.lua"
-      - "**/*.sh"
-      - "**/*.bash"
-      - "**/*.ps1"
-      - "**/*.cmake"
-      - "**/CMakeLists.txt"
-      - "**/Dockerfile"
-      - "**/Dockerfile.*"
-      - "**/Makefile"
-      - "**/*.xml"
-      - "**/*.json"
-      - "**/*.yaml"
-      - "**/*.yml"
-      - "**/*.toml"
-      - "**/*.properties"
   pull_request:
-    paths:
-      - "app/**"
-      - "vendor/**"
-      - "scripts/**"
-      - ".github/runtime/**"
-      - "src/**"
-      - "**/src/**"
-      - "build.gradle.kts"
-      - "settings.gradle.kts"
-      - "gradle.properties"
-      - "gradle/**"
-      - "gradlew"
-      - "gradlew.bat"
-      - "**/*.kt"
-      - "**/*.java"
-      - "**/*.kts"
-      - "**/*.gradle"
-      - "**/*.swift"
-      - "**/*.dart"
-      - "**/*.ts"
-      - "**/*.tsx"
-      - "**/*.js"
-      - "**/*.jsx"
-      - "**/*.mjs"
-      - "**/*.cjs"
-      - "**/*.py"
-      - "**/*.go"
-      - "**/*.rs"
-      - "**/*.c"
-      - "**/*.cc"
-      - "**/*.cpp"
-      - "**/*.h"
-      - "**/*.hpp"
-      - "**/*.cs"
-      - "**/*.rb"
-      - "**/*.php"
-      - "**/*.lua"
-      - "**/*.sh"
-      - "**/*.bash"
-      - "**/*.ps1"
-      - "**/*.cmake"
-      - "**/CMakeLists.txt"
-      - "**/Dockerfile"
-      - "**/Dockerfile.*"
-      - "**/Makefile"
-      - "**/*.xml"
-      - "**/*.json"
-      - "**/*.yaml"
-      - "**/*.yml"
-      - "**/*.toml"
-      - "**/*.properties"
   workflow_dispatch:
 
 jobs:
+  changes:
+    name: Detect Android-relevant changes
+    runs-on: ubuntu-latest
+    outputs:
+      relevant: ${{ steps.detect.outputs.relevant }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: detect
+        name: Detect changed paths
+        run: |
+          set -euo pipefail
+          # 仅当变更落在 Android 构建真正依赖的路径上时才跑完整构建：
+          # 源码目录、构建脚本、Gradle 配置与源码扩展名；文档、数据文件和本 workflow 自身不再触发。
+          pattern='^(app|vendor|scripts|gradle)/|^\.github/runtime/|^(build\.gradle\.kts|settings\.gradle\.kts|gradle\.properties|gradlew|gradlew\.bat)$|\.(kt|java|kts|gradle)$'
+          case "${GITHUB_EVENT_NAME}" in
+            pull_request)
+              git fetch --no-tags origin "+refs/heads/${GITHUB_BASE_REF}:refs/remotes/origin/${GITHUB_BASE_REF}"
+              changed="$(git diff --name-only "origin/${GITHUB_BASE_REF}...HEAD")"
+              ;;
+            push)
+              before='${{ github.event.before }}'
+              if git cat-file -e "${before}^{commit}" 2>/dev/null; then
+                changed="$(git diff --name-only "${before}..HEAD")"
+              else
+                changed="$(git show --pretty=format: --name-only HEAD)"
+              fi
+              ;;
+            *)
+              changed=""
+              ;;
+          esac
+          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
+            echo "relevant=true" >> "$GITHUB_OUTPUT"
+          elif grep -Eq "$pattern" <<< "$changed"; then
+            echo "relevant=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "relevant=false" >> "$GITHUB_OUTPUT"
+          fi
+
   debug-apk:
+    name: Build debug APK
+    needs: changes
+    if: needs.changes.outputs.relevant == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -140,9 +82,14 @@ jobs:
             -f .github/runtime/Dockerfile.arm64 \
             --output type=local,dest=runtime-out .
           test -s runtime-out/rootfs-arm64.tar.gz
-          tar -tzf runtime-out/rootfs-arm64.tar.gz | grep -qx './bin'
-          tar -tzf runtime-out/rootfs-arm64.tar.gz | grep -qx './usr/bin/sh'
-          tar -tzf runtime-out/rootfs-arm64.tar.gz | grep -qx './usr/bin/python3.12'
+          listing="$(tar -tzf runtime-out/rootfs-arm64.tar.gz)"
+          printf '%s\n' "$listing" > runtime-out/rootfs-arm64.list
+          # Ubuntu 24.04 是 usrmerge 布局：/bin 是 usr/bin 的符号链接，
+          # 因此 bin/sh 可能只以 ./usr/bin/sh 的形式出现，两种布局都要接受。
+          grep -Eq '^\./(usr/)?bin/sh$' runtime-out/rootfs-arm64.list
+          grep -qx './usr/bin/python3.12' runtime-out/rootfs-arm64.list
+          grep -Eq '^\./run/?$' runtime-out/rootfs-arm64.list
+          grep -Eq '^\./run/lock/?$' runtime-out/rootfs-arm64.list
           cp runtime-out/rootfs-arm64.tar.gz app/src/main/assets/astrbot/rootfs-arm64.tar.gz
       - name: Run Android JVM unit tests
         run: |
@@ -164,3 +111,23 @@ jobs:
         with:
           name: astrbot-mobile-runtime
           path: app/src/main/assets/astrbot/rootfs-arm64.tar.gz
+
+  gate:
+    name: Android build gate
+    needs: [changes, debug-apk]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify Android build result
+        run: |
+          set -euo pipefail
+          changes_result='${{ needs.changes.result }}'
+          result='${{ needs.debug-apk.result }}'
+          echo "change detection: ${changes_result}, android build: ${result}"
+          # 变更检测失败必须让检查失败，避免「没有相关变更」掩盖故障。
+          [ "${changes_result}" = "success" ] || { echo "Android change detection failed"; exit 1; }
+          # 构建被跳过（无相关变更）也视为通过，保证必需检查总能给出结论。
+          case "${result}" in
+            success|skipped) exit 0 ;;
+            *) echo "Android build did not complete successfully"; exit 1 ;;
+          esac

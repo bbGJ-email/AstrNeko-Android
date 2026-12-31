@@ -6,6 +6,7 @@ import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStream
+import java.io.OutputStream
 import java.nio.file.Files
 import java.util.zip.GZIPInputStream
 
@@ -17,6 +18,7 @@ internal object RootfsArchiveInstaller {
     private const val BASE_256_FLAG = 0x80
     private const val ARCHIVE_GZIP_NAME = "rootfs-arm64.tar.gz"
     private const val ARCHIVE_TAR_NAME = "rootfs-arm64.tar"
+    private val WINDOWS_ABSOLUTE_PATH = Regex("^[A-Za-z]:")
 
     fun installIfPresent(assets: AssetManager, destination: File): Boolean {
         if (File(destination, "rootfs/bin/sh").isFile) return true
@@ -74,9 +76,9 @@ internal object RootfsArchiveInstaller {
                 val size = tarOctal(header, 124, 12)
                 val type = header[156].toInt().toChar().let { if (it == '\u0000') '0' else it }
                 when (type) {
-                    '0', '\u0007' -> {
+                    '0' -> {
                         output.parentFile?.mkdirs()
-                        copyExactly(tar, FileOutputStream(output), size)
+                        FileOutputStream(output).use { copyExactly(tar, it, size) }
                         if (name.startsWith("bin/") || name.contains("/bin/")) output.setExecutable(true)
                     }
                     '5' -> output.mkdirs()
@@ -94,19 +96,34 @@ internal object RootfsArchiveInstaller {
     }
 
     private fun createRelativeSymlink(root: File, output: File, link: String) {
+        require(link.isNotBlank()) { "tar symlink has no target" }
         val parent = requireNotNull(output.parentFile) { "tar symlink has no parent" }
-        val target = if (link.startsWith('/')) safeEntry(root, link).toPath()
-        else parent.toPath().resolve(link).normalize()
+        // 绝对链接保留「根内」语义：/usr/bin 指向 <rootfs>/usr/bin，而不是宿主机路径。
+        val target = if (link.startsWith('/')) {
+            entryInsideRoot(root, link.trimStart('/'), link).toPath()
+        } else {
+            parent.toPath().resolve(link).normalize()
+        }
         check(target.toFile().canonicalFile.pathWithin(root)) { "symlink escapes rootfs: $link" }
         output.parentFile?.mkdirs()
         if (Files.exists(output.toPath()) || Files.isSymbolicLink(output.toPath())) Files.delete(output.toPath())
         Files.createSymbolicLink(output.toPath(), parent.toPath().relativize(target))
     }
 
+    /** 校验 tar 成员名：拒绝绝对路径、盘符与 .. 段，避免条目被写到 rootfs 之外。 */
     private fun safeEntry(root: File, rawName: String): File {
-        val normalized = rawName.replace('\\', '/').removePrefix("/")
+        val normalized = rawName.replace('\\', '/')
         require(normalized.isNotBlank() && normalized != ".") { "empty tar path" }
-        val candidate = File(root, normalized).canonicalFile
+        require(!normalized.startsWith('/')) { "tar entry uses an absolute path: $rawName" }
+        require(!WINDOWS_ABSOLUTE_PATH.containsMatchIn(normalized)) {
+            "tar entry uses an absolute path: $rawName"
+        }
+        require(normalized.split('/').none { it == ".." }) { "tar entry escapes rootfs: $rawName" }
+        return entryInsideRoot(root, normalized, rawName)
+    }
+
+    private fun entryInsideRoot(root: File, relativePath: String, rawName: String): File {
+        val candidate = File(root, relativePath).canonicalFile
         check(candidate.pathWithin(root)) { "tar entry escapes rootfs: $rawName" }
         return candidate
     }
@@ -154,16 +171,14 @@ internal object RootfsArchiveInstaller {
         return true
     }
 
-    private fun copyExactly(input: InputStream, output: FileOutputStream, size: Long) {
-        output.use {
-            var remaining = size
-            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-            while (remaining > 0) {
-                val read = input.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
-                check(read > 0) { "truncated tar entry" }
-                output.write(buffer, 0, read)
-                remaining -= read
-            }
+    private fun copyExactly(input: InputStream, output: OutputStream, size: Long) {
+        var remaining = size
+        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+        while (remaining > 0) {
+            val read = input.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
+            check(read > 0) { "truncated tar entry" }
+            output.write(buffer, 0, read)
+            remaining -= read
         }
     }
 

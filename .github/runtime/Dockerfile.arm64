@@ -23,10 +23,18 @@ RUN apt-get update \
 
 COPY --from=builder /opt/astrbot /opt/astrbot
 
-RUN mkdir -p /rootfs/opt \
+# /var/run 与 /var/lock 是指向 /run 的符号链接，必须补齐 /rootfs/run 目标目录，否则打包出的
+# rootfs 里是悬空链接；运行期用不到 apt/dpkg 元数据与日志，一并剔除以减小 rootfs 体积。
+RUN mkdir -p /rootfs/opt /rootfs/run /rootfs/run/lock /rootfs/tmp /rootfs/var/tmp \
     && cp -a /bin /etc /lib /usr /var /rootfs/ \
     && cp -a /opt/astrbot /rootfs/opt/astrbot \
-    && rm -rf /rootfs/var/lib/apt/lists/* /rootfs/var/cache/apt/archives/* \
+    && rm -rf /rootfs/var/lib/apt /rootfs/var/lib/dpkg /rootfs/var/cache/apt \
+       /rootfs/var/cache/ldconfig /rootfs/var/log/* \
+    && mkdir -p /rootfs/var/lib /rootfs/var/cache /rootfs/var/log \
+    && chmod 1777 /rootfs/tmp /rootfs/var/tmp \
+    && test -d /rootfs/run \
+    && test -e /rootfs/usr/bin/sh \
+    && test -x /rootfs/opt/astrbot/.venv/bin/python \
     && tar --numeric-owner --owner=0 --group=0 --sort=name \
        -czf /rootfs-arm64.tar.gz -C /rootfs .
 
