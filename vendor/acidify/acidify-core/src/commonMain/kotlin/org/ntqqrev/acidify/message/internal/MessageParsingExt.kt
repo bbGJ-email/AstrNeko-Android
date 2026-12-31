@@ -1,0 +1,214 @@
+package org.ntqqrev.acidify.message.internal
+
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonPrimitive
+import org.ntqqrev.acidify.AbstractBot
+import org.ntqqrev.acidify.internal.json.GroupEssenceMsgItem
+import org.ntqqrev.acidify.internal.proto.message.CommonMessage
+import org.ntqqrev.acidify.internal.proto.message.Elem
+import org.ntqqrev.acidify.internal.proto.message.PushMsgType
+import org.ntqqrev.acidify.internal.proto.message.extra.GroupReactionExtra
+import org.ntqqrev.acidify.internal.proto.message.extra.PrivateFileExtra
+import org.ntqqrev.acidify.internal.util.pbDecode
+import org.ntqqrev.acidify.message.*
+import org.ntqqrev.acidify.message.BotIncomingMessage.ExtraInfo
+import org.ntqqrev.acidify.message.BotIncomingMessage.Reaction
+import org.ntqqrev.acidify.struct.GroupMemberRole
+
+internal fun AbstractBot.parseMessage(raw: CommonMessage): BotIncomingMessage? {
+    val contentHead = raw.contentHead
+    val pushMsgType = PushMsgType.from(contentHead.type) ?: return null
+    val draftMsg = buildDraftMessage(raw, pushMsgType) ?: return null
+    val elems = raw.messageBody.richText.elems
+    val (segments, extraInfo, reactions) = if (pushMsgType != PushMsgType.FriendFileMessage) {
+        Triple(
+            buildSegments(elems, draftMsg.scene),
+            extractExtraInfo(elems),
+            extractReactions(elems),
+        )
+    } else {
+        val notOnlineFile = raw.messageBody.msgContent.pbDecode<PrivateFileExtra>().notOnlineFile
+        Triple(
+            listOf(
+                BotIncomingSegment.File(
+                    fileId = notOnlineFile.fileUuid,
+                    fileName = notOnlineFile.fileName,
+                    fileSize = notOnlineFile.fileSize,
+                    fileHash = notOnlineFile.fileIdCrcMedia
+                )
+            ),
+            null,
+            emptyList(),
+        )
+    }
+    if (segments.isEmpty()) {
+        return null
+    }
+    return draftMsg.copy(
+        segments = segments,
+        extraInfo = extraInfo,
+        reactions = reactions,
+    ).apply { this.raw = raw }
+}
+
+private fun AbstractBot.buildDraftMessage(raw: CommonMessage, pushMsgType: PushMsgType): BotIncomingMessage? {
+    val routingHead = raw.routingHead
+    val contentHead = raw.contentHead
+
+    return when (pushMsgType) {
+        PushMsgType.FriendMessage,
+        PushMsgType.FriendRecordMessage,
+        PushMsgType.FriendFileMessage -> {
+            val isSelfSend = routingHead.fromUin == this.uin
+            BotIncomingMessage(
+                scene = MessageScene.FRIEND,
+                peerUin = if (isSelfSend) routingHead.toUin else routingHead.fromUin,
+                peerUid = if (isSelfSend) routingHead.toUid else routingHead.fromUid,
+                sequence = contentHead.clientSequence,
+                timestamp = contentHead.time,
+                senderUin = routingHead.fromUin,
+                senderUid = routingHead.fromUid,
+                clientSequence = contentHead.sequence, // weird
+                random = contentHead.random,
+                messageUid = contentHead.msgUid,
+                segments = emptyList(),
+            )
+        }
+
+        PushMsgType.GroupMessage -> BotIncomingMessage(
+            scene = MessageScene.GROUP,
+            peerUin = routingHead.group.groupCode,
+            peerUid = routingHead.toUid,
+            sequence = contentHead.sequence,
+            timestamp = contentHead.time,
+            senderUin = routingHead.fromUin,
+            senderUid = routingHead.fromUid,
+            clientSequence = contentHead.clientSequence,
+            random = contentHead.random,
+            messageUid = contentHead.msgUid,
+            segments = emptyList(),
+        )
+
+        else -> null
+    }
+}
+
+internal fun AbstractBot.buildSegments(
+    elems: List<Elem>,
+    scene: MessageScene,
+    forwardOuterResId: String? = null,
+    forwardAvailableFileNames: Set<String> = emptySet(),
+): List<BotIncomingSegment> {
+    val segments = mutableListOf<BotIncomingSegment>()
+    val ctx = MessageParsingContext(
+        scene = scene,
+        elems = elems,
+        bot = this,
+        forwardOuterResId = forwardOuterResId,
+        forwardAvailableFileNames = forwardAvailableFileNames,
+    )
+
+    while (ctx.hasNext()) {
+        var matched = false
+        for (factory in IncomingSegmentFactory.factories) {
+            val segment = factory.tryParse(ctx) ?: continue
+            segments += segment
+            matched = true
+            break
+        }
+        if (!matched) {
+            ctx.skip()
+        }
+    }
+
+    return segments
+}
+
+private fun extractExtraInfo(elems: List<Elem>): ExtraInfo? {
+    val extra = elems.firstNotNullOfOrNull { it.extraInfo } ?: return null
+    val role = when {
+        extra.flags and 0b01000 > 0 -> GroupMemberRole.OWNER
+        extra.flags and 0b10000 > 0 -> GroupMemberRole.ADMIN
+        else -> GroupMemberRole.MEMBER
+    }
+    val level = elems.firstNotNullOfOrNull { it.generalFlags }?.pbReserve?.levelInfo?.level ?: 0
+    return ExtraInfo(
+        nick = extra.nick,
+        groupCard = extra.groupCard,
+        role = role,
+        specialTitle = extra.senderTitle,
+        level = level,
+    )
+}
+
+private fun extractReactions(elems: List<Elem>): List<Reaction> {
+    return elems.mapNotNull { it.commonElem }
+        .filter { it.serviceType == 38 && it.pbElem.isNotEmpty() }
+        .flatMap { common ->
+            runCatching { common.pbElem.pbDecode<GroupReactionExtra>() }
+                .getOrNull()
+                ?.body
+                ?.faceInfos
+                .orEmpty()
+        }
+        .mapNotNull { info ->
+            if (info.faceId.isEmpty() || info.count <= 0) return@mapNotNull null
+            Reaction(
+                faceId = info.faceId,
+                type = info.type,
+                count = info.count,
+                isAdded = info.isAdded != 0,
+            )
+        }
+}
+
+internal fun AbstractBot.parseForwardedMessage(
+    raw: CommonMessage,
+    forwardOuterResId: String? = null,
+    forwardAvailableFileNames: Set<String> = emptySet(),
+): BotForwardedMessage? {
+    val routingHead = raw.routingHead
+    val contentHead = raw.contentHead
+    val senderName = routingHead.commonC2C.name.takeIf { it.isNotEmpty() }
+        ?: routingHead.group.groupCard.takeIf { it.isNotEmpty() }
+        ?: "QQ用户"
+    val avatarUrl = contentHead.forwardExt.avatar
+    val message = BotForwardedMessage(
+        sequence = contentHead.sequence,
+        senderName = senderName,
+        avatarUrl = avatarUrl,
+        timestamp = contentHead.time,
+        segments = emptyList()
+    )
+    val segments = buildSegments(
+        elems = raw.messageBody.richText.elems,
+        scene = MessageScene.FRIEND,
+        forwardOuterResId = forwardOuterResId,
+        forwardAvailableFileNames = forwardAvailableFileNames,
+    )
+    if (segments.isEmpty()) {
+        return null
+    }
+    return message.copy(segments = segments)
+}
+
+internal fun GroupEssenceMsgItem.toBotEssenceMessage(groupUin: Long) = BotEssenceMessage(
+    groupUin = groupUin,
+    messageSeq = this.msgSeq,
+    messageTime = this.senderTime,
+    senderUin = this.senderUin.toLongOrNull() ?: 0L,
+    senderName = this.senderNick,
+    operatorUin = this.addDigestUin.toLongOrNull() ?: 0L,
+    operatorName = this.addDigestNick,
+    operationTime = this.addDigestTime,
+    segments = this.msgContent.mapNotNull { element ->
+        val msgType = element["msg_type"]?.jsonPrimitive?.int ?: return@mapNotNull null
+        when (msgType) {
+            1 -> BotEssenceSegment.Text(element["text"]?.jsonPrimitive?.content ?: "")
+            2 -> BotEssenceSegment.Face(element["face_index"]?.jsonPrimitive?.int ?: 0)
+            3 -> BotEssenceSegment.Image(element["image_url"]?.jsonPrimitive?.content ?: "")
+            4 -> BotEssenceSegment.Video(element["file_thumbnail_url"]?.jsonPrimitive?.content ?: "")
+            else -> null
+        }
+    }
+).takeIf { it.segments.isNotEmpty() }

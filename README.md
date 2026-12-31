@@ -1,0 +1,56 @@
+# AstrBot Mobile
+
+Android monorepo for a local AstrBot runtime and an Android QQ protocol adapter.
+
+## Current project shape
+
+- `app/`: Android shell, foreground service, settings and protocol controls.
+- `protocol/`: OneBot 11/12 event and action adapters.
+- `runtime/`: app-private Linux userspace bootstrap and AstrBot process supervisor.
+- `plugins/`: AstrBot platform adapter and chat-style plugin.
+- `vendor/`: pinned upstream source snapshots and notices.
+
+The first device target is ARM64 Android 8.0 or newer. AstrBot will run from an
+app-private Linux userspace; QQ protocol sessions are designed to run in the
+Android process through Acidify. No Nekolux-Reborn source is included.
+
+## Build
+
+Install Android SDK platform 37.2, build-tools 37.0.0, NDK 29.0.14206865, and a Java 21 JDK, then run `./gradlew :app:assembleDebug`.
+The wrapper is pinned to Gradle 9.6.0. GitHub Actions installs the same Android
+platform, build tools and NDK, builds the ARM64 PRoot libraries, creates the
+Python 3.12 ARM64 AstrBot rootfs, and bundles the rootfs archive into the debug
+APK. A development checkout without that generated archive remains usable for
+the public OneBot bridge and reports AstrBot as degraded.
+
+## Runtime and local QQ signer
+
+The foreground service owns the protocol bridge, Android Keystore session vault,
+and AstrBot supervisor. AstrBot requires an ARM64 Linux rootfs plus Android-packaged
+PRoot/loader libraries; the supervisor starts it only when all runtime artifacts
+are present and restarts the guest process after an unexpected exit. The built-in
+AstrBot `aiocqhttp` adapter listens on `127.0.0.1:6198` for the app's internal
+OneBot 11 reverse-WebSocket client. The user-selected public OneBot 11/12 endpoint
+is served separately on port 6199. Development APKs without the rootfs/PRoot
+payload keep the public protocol endpoint available and report AstrBot as degraded.
+
+Acidify receives an `AndroidSignProvider` through Java `ServiceLoader`. The
+release signer package is injected into the APK as a local provider; the app does
+not fall back to a remote signing URL. Captcha and SMS callbacks are presented in
+the Compose UI and updated session stores are encrypted with Android Keystore.
+
+The reproducible native build entrypoint is `scripts/proot/build.sh`. It pins
+the PRoot and talloc source archives by SHA-256 and writes the extracted native
+executables into `app/src/main/jniLibs/arm64-v8a/`. The CI workflow runs this
+step before packaging the APK.
+
+The active endpoint is selected in the app so only one dialect handles a QQ
+account at a time:
+
+- OneBot 11: `ws://127.0.0.1:6199/ws`
+- OneBot 12: `ws://127.0.0.1:6199/onebot/v12`
+
+## License
+
+The combined project is released under AGPL-3.0-only. Vendored components retain
+their upstream license files and attribution in `NOTICE.md`.

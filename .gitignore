@@ -1,0 +1,56 @@
+# Gradle caches and locally downloaded distributions
+.gradle/
+.gradle-local/
+gradle-*-bin.zip
+**/build/
+
+# Android Studio / local SDK configuration
+.idea/
+*.iml
+local.properties
+.android-sdk/
+captures/
+.externalNativeBuild/
+.cxx/
+app/src/main/jniLibs/
+app/src/main/assets/astrbot/rootfs-arm64.tar.gz
+
+# Generated deliverables (publish via GitHub Releases, not Git)
+*.apk
+*.aab
+
+# Signing material and local credentials
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.key
+*.pem
+.env
+.env.*
+!.env.example
+.ssh/
+
+# Local runtime state, caches, logs, and memory
+runtime-data/
+astrbot-data/
+logs/
+*.log
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.memsearch/
+.dsh-ops/
+.kotlin/
+CON
+vendor/cache/
+
+# Internal handoff notes; retained locally, excluded from the customer repository
+DEVELOPMENT_PROGRESS.md
+PROJECT_SUMMARY.md
+
+# OS metadata
+.DS_Store
+Thumbs.db
+Desktop.ini

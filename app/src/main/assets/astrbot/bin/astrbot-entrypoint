@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+
+export ASTRBOT_ROOT="${ASTRBOT_ROOT:-/astrneko}"
+export HOME="${HOME:-$ASTRBOT_ROOT}"
+export PYTHONUNBUFFERED=1
+export TMPDIR="${TMPDIR:-$ASTRBOT_ROOT/tmp}"
+
+cd /opt/astrbot
+exec /opt/astrbot/.venv/bin/astrbot "$@"

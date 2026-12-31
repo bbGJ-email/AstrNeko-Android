@@ -1,0 +1,22 @@
+FROM --platform=$TARGETPLATFORM ubuntu:24.04 AS builder
+
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+       ca-certificates python3.12 python3.12-venv python3-pip \
+       build-essential pkg-config libffi-dev libssl-dev libxml2-dev \
+       libxslt1-dev libjpeg-dev zlib1g-dev libmagic1 ffmpeg \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY vendor/astrbot /opt/astrbot
+RUN python3.12 -m venv /opt/astrbot/.venv \
+    && /opt/astrbot/.venv/bin/python -m pip install --upgrade pip \
+    && /opt/astrbot/.venv/bin/python -m pip install --no-cache-dir -r /opt/astrbot/requirements.txt
+
+RUN mkdir -p /rootfs/opt \
+    && cp -a /opt/astrbot /rootfs/opt/astrbot \
+    && tar --numeric-owner --owner=0 --group=0 --sort=name \
+       -czf /rootfs-arm64.tar.gz -C /rootfs .
+
+FROM scratch
+COPY --from=builder /rootfs-arm64.tar.gz /rootfs-arm64.tar.gz
