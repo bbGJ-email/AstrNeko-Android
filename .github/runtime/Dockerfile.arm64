@@ -23,10 +23,11 @@ RUN apt-get update \
 
 COPY --from=builder /opt/astrbot /opt/astrbot
 
-RUN mkdir -p /rootfs/opt \
+RUN mkdir -p /rootfs/opt /rootfs/dev /rootfs/proc /rootfs/sys /rootfs/run /rootfs/tmp /rootfs/astrneko \
     && cp -a /bin /etc /lib /usr /var /rootfs/ \
     && cp -a /opt/astrbot /rootfs/opt/astrbot \
     && rm -rf /rootfs/var/lib/apt/lists/* /rootfs/var/cache/apt/archives/* \
+    && chmod 1777 /rootfs/tmp \
     && tar --numeric-owner --owner=0 --group=0 --sort=name \
        -czf /rootfs-arm64.tar.gz -C /rootfs .
 

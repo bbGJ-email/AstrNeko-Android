@@ -38,9 +38,10 @@ jobs:
             -f .github/runtime/Dockerfile.arm64 \
             --output type=local,dest=runtime-out .
           test -s runtime-out/rootfs-arm64.tar.gz
-          tar -tzf runtime-out/rootfs-arm64.tar.gz | grep -qx './bin'
-          tar -tzf runtime-out/rootfs-arm64.tar.gz | grep -qx './usr/bin/sh'
-          tar -tzf runtime-out/rootfs-arm64.tar.gz | grep -qx './usr/bin/python3.12'
+          tar -tzf runtime-out/rootfs-arm64.tar.gz \
+            | grep -x -F -e './bin' -e './usr/bin/sh' -e './usr/bin/python3.12' \
+            > runtime-out/required-rootfs-entries.txt
+          test "$(wc -l < runtime-out/required-rootfs-entries.txt)" -eq 3
           cp runtime-out/rootfs-arm64.tar.gz app/src/main/assets/astrbot/rootfs-arm64.tar.gz
       - name: Run Android JVM unit tests
         run: |
