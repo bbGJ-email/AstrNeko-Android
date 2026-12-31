@@ -16,6 +16,7 @@ internal object RootfsArchiveInstaller {
     private const val BLOCK_SIZE = 512
     private const val END_OF_ARCHIVE_BLOCKS = 2
     private const val BASE_256_FLAG = 0x80
+    private const val MAX_EXTENDED_HEADER_SIZE = 1_048_576L
     private const val ARCHIVE_GZIP_NAME = "rootfs-arm64.tar.gz"
     private const val ARCHIVE_TAR_NAME = "rootfs-arm64.tar"
     private val WINDOWS_ABSOLUTE_PATH = Regex("^[A-Za-z]:")
@@ -58,6 +59,10 @@ internal object RootfsArchiveInstaller {
         archive.use { tar ->
             val header = ByteArray(BLOCK_SIZE)
             var trailingZeroBlocks = 0
+            var pendingLongName: String? = null
+            var pendingLongLink: String? = null
+            val localPax = linkedMapOf<String, String>()
+            val globalPax = linkedMapOf<String, String>()
             while (true) {
                 if (!readHeader(tar, header)) {
                     Log.w(TAG, "tar archive ended without a complete end-of-archive marker")
@@ -70,11 +75,31 @@ internal object RootfsArchiveInstaller {
                     continue
                 }
                 trailingZeroBlocks = 0
-                val name = tarName(header)
-                require(name.isNotBlank()) { "tar entry has no name" }
-                val output = safeEntry(destination, name)
                 val size = tarOctal(header, 124, 12)
+                require(size >= 0) { "tar entry has a negative size" }
                 val type = header[156].toInt().toChar().let { if (it == '\u0000') '0' else it }
+                // GNU tar 对超长路径/链接使用扩展头：'L'/'K' 为长名/长链接，'x'/'g' 为 pax 属性。
+                if (type == 'L' || type == 'K') {
+                    val value = readExtendedBytes(tar, size).toString(Charsets.UTF_8)
+                        .trimEnd('\u0000', '\n')
+                    if (type == 'L') pendingLongName = value else pendingLongLink = value
+                    skipExactly(tar, (BLOCK_SIZE - (size % BLOCK_SIZE)) % BLOCK_SIZE)
+                    continue
+                }
+                if (type == 'x' || type == 'g') {
+                    val attributes = parsePaxHeaders(readExtendedBytes(tar, size))
+                    if (type == 'g') globalPax.putAll(attributes) else localPax.putAll(attributes)
+                    skipExactly(tar, (BLOCK_SIZE - (size % BLOCK_SIZE)) % BLOCK_SIZE)
+                    continue
+                }
+                val name = localPax.remove("path") ?: pendingLongName ?: globalPax["path"] ?: tarName(header)
+                require(name.isNotBlank()) { "tar entry has no name" }
+                val link = localPax.remove("linkpath") ?: pendingLongLink ?: globalPax["linkpath"]
+                    ?: tarString(header, 157, 100)
+                pendingLongName = null
+                pendingLongLink = null
+                localPax.clear()
+                val output = safeEntry(destination, name)
                 when (type) {
                     '0' -> {
                         output.parentFile?.mkdirs()
@@ -82,9 +107,9 @@ internal object RootfsArchiveInstaller {
                         if (name.startsWith("bin/") || name.contains("/bin/")) output.setExecutable(true)
                     }
                     '5' -> output.mkdirs()
-                    '2' -> createRelativeSymlink(destination, output, tarString(header, 157, 100))
+                    '2' -> createRelativeSymlink(destination, output, link)
                     '1' -> {
-                        val source = safeEntry(destination, tarString(header, 157, 100))
+                        val source = safeEntry(destination, link)
                         output.parentFile?.mkdirs()
                         Files.createLink(output.toPath(), source.toPath())
                     }
@@ -113,13 +138,54 @@ internal object RootfsArchiveInstaller {
     /** 校验 tar 成员名：拒绝绝对路径、盘符与 .. 段，避免条目被写到 rootfs 之外。 */
     private fun safeEntry(root: File, rawName: String): File {
         val normalized = rawName.replace('\\', '/')
-        require(normalized.isNotBlank() && normalized != ".") { "empty tar path" }
+        require(normalized.isNotBlank()) { "empty tar path" }
         require(!normalized.startsWith('/')) { "tar entry uses an absolute path: $rawName" }
         require(!WINDOWS_ABSOLUTE_PATH.containsMatchIn(normalized)) {
             "tar entry uses an absolute path: $rawName"
         }
         require(normalized.split('/').none { it == ".." }) { "tar entry escapes rootfs: $rawName" }
-        return entryInsideRoot(root, normalized, rawName)
+        // `tar -C dir .` 会产出 "./" 这类指向归档根的目录条目，直接映射回 rootfs 根目录。
+        val segments = normalized.split('/').filter { it.isNotEmpty() && it != "." }
+        if (segments.isEmpty()) return root.canonicalFile
+        return entryInsideRoot(root, segments.joinToString("/"), rawName)
+    }
+
+    private fun readExtendedBytes(input: InputStream, size: Long): ByteArray {
+        require(size in 0..MAX_EXTENDED_HEADER_SIZE) { "tar extension header is too large: $size" }
+        val bytes = ByteArray(size.toInt())
+        var offset = 0
+        while (offset < bytes.size) {
+            val read = input.read(bytes, offset, bytes.size - offset)
+            check(read > 0) { "truncated tar extension header" }
+            offset += read
+        }
+        return bytes
+    }
+
+    /** 解析 pax 属性记录：每条为 "<长度> <key>=<value>\n"，长度包含自身。 */
+    private fun parsePaxHeaders(bytes: ByteArray): Map<String, String> {
+        val result = linkedMapOf<String, String>()
+        var position = 0
+        while (position < bytes.size) {
+            var separator = position
+            while (separator < bytes.size && bytes[separator] != ' '.code.toByte()) separator++
+            check(separator < bytes.size) { "malformed pax record length" }
+            val recordLength = bytes.copyOfRange(position, separator)
+                .toString(Charsets.UTF_8)
+                .toIntOrNull() ?: error("malformed pax record length")
+            val end = position + recordLength
+            check(recordLength > separator - position + 1 && end <= bytes.size) { "truncated pax record" }
+            val recordEnd = if (bytes[end - 1] == '\n'.code.toByte()) end - 1 else end
+            var equals = separator + 1
+            while (equals < recordEnd && bytes[equals] != '='.code.toByte()) equals++
+            if (equals < recordEnd) {
+                val key = bytes.copyOfRange(separator + 1, equals).toString(Charsets.UTF_8)
+                val value = bytes.copyOfRange(equals + 1, recordEnd).toString(Charsets.UTF_8)
+                result[key] = value
+            }
+            position = end
+        }
+        return result
     }
 
     private fun entryInsideRoot(root: File, relativePath: String, rawName: String): File {

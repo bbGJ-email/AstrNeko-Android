@@ -33,7 +33,8 @@ COPY --from=builder /opt/astrbot /opt/astrbot
 # rootfs 里是悬空链接；运行期用不到 apt/dpkg 元数据与日志，一并剔除以减小 rootfs 体积。
 # 基础目录同时包含 /lib64 与 /sbin：arm64 的动态链接器位于 /usr/lib（/lib64 在该架构上不存在，
 # 存在时一并复制），系统管理命令在 /sbin，缺失会让 rootfs 内的程序跑不起来。
-RUN mkdir -p /rootfs/opt /rootfs/run /rootfs/run/lock /rootfs/tmp /rootfs/var/tmp \
+RUN mkdir -p /rootfs/opt /rootfs/dev /rootfs/proc /rootfs/sys /rootfs/run /rootfs/run/lock \
+       /rootfs/tmp /rootfs/var/tmp \
     && for dir in bin etc lib lib64 sbin usr var; do \
          if [ -e "/$dir" ] || [ -L "/$dir" ]; then cp -a "/$dir" /rootfs/; fi; \
        done \
