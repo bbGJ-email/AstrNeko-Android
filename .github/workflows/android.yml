@@ -140,7 +140,14 @@ jobs:
             -f .github/runtime/Dockerfile.arm64 \
             --output type=local,dest=runtime-out .
           test -s runtime-out/rootfs-arm64.tar.gz
+          tar -tzf runtime-out/rootfs-arm64.tar.gz | grep -qx './bin'
+          tar -tzf runtime-out/rootfs-arm64.tar.gz | grep -qx './usr/bin/sh'
+          tar -tzf runtime-out/rootfs-arm64.tar.gz | grep -qx './usr/bin/python3.12'
           cp runtime-out/rootfs-arm64.tar.gz app/src/main/assets/astrbot/rootfs-arm64.tar.gz
+      - name: Run Android JVM unit tests
+        run: |
+          chmod +x ./gradlew
+          ./gradlew --no-daemon :app:testDebugUnitTest
       - name: Build debug and release-candidate APKs
         run: |
           chmod +x ./gradlew

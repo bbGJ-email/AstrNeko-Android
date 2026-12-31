@@ -13,10 +13,22 @@ RUN python3.12 -m venv /opt/astrbot/.venv \
     && /opt/astrbot/.venv/bin/python -m pip install --upgrade pip \
     && /opt/astrbot/.venv/bin/python -m pip install --no-cache-dir -r /opt/astrbot/requirements.txt
 
+FROM --platform=$TARGETPLATFORM ubuntu:24.04 AS runtime
+
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+       ca-certificates python3.12 ffmpeg \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --from=builder /opt/astrbot /opt/astrbot
+
 RUN mkdir -p /rootfs/opt \
+    && cp -a /bin /etc /lib /usr /var /rootfs/ \
     && cp -a /opt/astrbot /rootfs/opt/astrbot \
+    && rm -rf /rootfs/var/lib/apt/lists/* /rootfs/var/cache/apt/archives/* \
     && tar --numeric-owner --owner=0 --group=0 --sort=name \
        -czf /rootfs-arm64.tar.gz -C /rootfs .
 
 FROM scratch
-COPY --from=builder /rootfs-arm64.tar.gz /rootfs-arm64.tar.gz
+COPY --from=runtime /rootfs-arm64.tar.gz /rootfs-arm64.tar.gz

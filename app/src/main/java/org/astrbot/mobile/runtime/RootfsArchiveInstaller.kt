@@ -15,16 +15,19 @@ internal object RootfsArchiveInstaller {
     private const val BLOCK_SIZE = 512
     private const val END_OF_ARCHIVE_BLOCKS = 2
     private const val BASE_256_FLAG = 0x80
-    private const val ARCHIVE_NAME = "astrbot/rootfs-arm64.tar.gz"
+    private const val ARCHIVE_GZIP_NAME = "rootfs-arm64.tar.gz"
+    private const val ARCHIVE_TAR_NAME = "rootfs-arm64.tar"
 
     fun installIfPresent(assets: AssetManager, destination: File): Boolean {
         if (File(destination, "rootfs/bin/sh").isFile) return true
-        if (!assets.list("astrbot").orEmpty().contains("rootfs-arm64.tar.gz")) return false
+        val archiveName = assets.list("astrbot").orEmpty().firstOrNull {
+            it == ARCHIVE_GZIP_NAME || it == ARCHIVE_TAR_NAME
+        } ?: return false
 
         val staging = File(destination, ".rootfs-install-${System.nanoTime()}")
         staging.mkdirs()
         return try {
-            assets.open(ARCHIVE_NAME).use { extractTarGz(it, File(staging, "rootfs")) }
+            assets.open("astrbot/$archiveName").use { extractTarArchive(it, File(staging, "rootfs")) }
             val installed = File(staging, "rootfs")
             check(File(installed, "bin/sh").isFile) { "AstrBot rootfs is missing bin/sh" }
             val target = File(destination, "rootfs")
@@ -38,13 +41,23 @@ internal object RootfsArchiveInstaller {
         }
     }
 
-    private fun extractTarGz(input: InputStream, destination: File) {
+    internal fun extractTarArchive(input: InputStream, destination: File) {
         destination.mkdirs()
-        GZIPInputStream(BufferedInputStream(input)).use { gzip ->
+        val buffered = BufferedInputStream(input)
+        buffered.mark(2)
+        val firstByte = buffered.read()
+        val secondByte = buffered.read()
+        buffered.reset()
+        val archive = if (firstByte == 0x1f && secondByte == 0x8b) {
+            GZIPInputStream(buffered)
+        } else {
+            buffered
+        }
+        archive.use { tar ->
             val header = ByteArray(BLOCK_SIZE)
             var trailingZeroBlocks = 0
             while (true) {
-                if (!readHeader(gzip, header)) {
+                if (!readHeader(tar, header)) {
                     Log.w(TAG, "tar archive ended without a complete end-of-archive marker")
                     return
                 }
@@ -63,7 +76,7 @@ internal object RootfsArchiveInstaller {
                 when (type) {
                     '0', '\u0007' -> {
                         output.parentFile?.mkdirs()
-                        copyExactly(gzip, FileOutputStream(output), size)
+                        copyExactly(tar, FileOutputStream(output), size)
                         if (name.startsWith("bin/") || name.contains("/bin/")) output.setExecutable(true)
                     }
                     '5' -> output.mkdirs()
@@ -73,9 +86,9 @@ internal object RootfsArchiveInstaller {
                         output.parentFile?.mkdirs()
                         Files.createLink(output.toPath(), source.toPath())
                     }
-                    else -> skipExactly(gzip, size)
+                    else -> skipExactly(tar, size)
                 }
-                skipExactly(gzip, (BLOCK_SIZE - (size % BLOCK_SIZE)) % BLOCK_SIZE)
+                skipExactly(tar, (BLOCK_SIZE - (size % BLOCK_SIZE)) % BLOCK_SIZE)
             }
         }
     }
