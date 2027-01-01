@@ -54,3 +54,28 @@ account at a time:
 
 The combined project is released under AGPL-3.0-only. Vendored components retain
 their upstream license files and attribution in `NOTICE.md`.
+
+
+## App console, credentials and dashboard
+
+The Android shell uses a Nekolux-Reborn inspired console (light/dark Material 3
+theme with the same purple accent, neutral surfaces, rounded cards and sidebar
+layout as the Nekolux web console). Tabs: Overview, AstrBot, 协议端.
+
+### Initial credentials
+
+| Surface | Username | Initial password | Bootstrap behavior |
+| --- | --- | --- | --- |
+| In-app console & protocol panel | `123456` | `123456` | Sign-in gate; after the first successful sign-in a persistent modal forces a new username and strong password before anything else can be used. |
+| AstrBot dashboard (embedded WebView, `http://127.0.0.1:6185`) | `123456` | `123456` | First login redirects into the normal console shell and opens the "请修改初始账户" modal; both fields are required and weak/bootstrap values are rejected. |
+
+- The app credential is stored keystore-sealed (AES-GCM, PBKDF2-SHA256 hash) in
+  `ConsoleCredentialStore`; no plaintext password is persisted.
+- The vendored AstrBot generates the `123456` bootstrap credential with
+  `password_change_required = true` and `username = "123456"` on first launch.
+  `AstrBotRuntime` seeds `data/cmd_config.json` with empty dashboard hashes so
+  that bootstrap runs on the first start.
+- After rotation the password must be at least 8 characters with upper/lower
+  case and a digit; the new username must be at least 3 characters and cannot
+  stay `123456`. Changes survive restarts and are never reset automatically.
+- The AstrBot dashboard WebView only navigates to loopback hosts.

@@ -6,5 +6,14 @@ export HOME="${HOME:-$ASTRBOT_ROOT}"
 export PYTHONUNBUFFERED=1
 export TMPDIR="${TMPDIR:-$ASTRBOT_ROOT/tmp}"
 
-cd /opt/astrbot
+# The Android profile boots the console directly on first launch. AstrBot's
+# CLI derives its working root from the current directory and expects the
+# marker file there, so create both while keeping the data root persistent.
+mkdir -p "$ASTRBOT_ROOT/data" "$ASTRBOT_ROOT/tmp"
+: > "$ASTRBOT_ROOT/.astrbot"
+if [ "$#" -eq 0 ]; then
+  set -- run
+fi
+
+cd "$ASTRBOT_ROOT"
 exec /opt/astrbot/.venv/bin/astrbot "$@"

@@ -2,7 +2,8 @@
 # 两者不一致会导致复制过去的 venv 无法运行。
 ARG BASE_IMAGE=ubuntu:24.04
 
-FROM --platform=$TARGETPLATFORM ${BASE_IMAGE} AS builder
+ARG TARGETPLATFORM
+FROM --platform=${TARGETPLATFORM} ${BASE_IMAGE} AS builder
 
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
@@ -15,9 +16,13 @@ RUN apt-get update \
 COPY vendor/astrbot /opt/astrbot
 # --copies 让 venv 自带解释器副本，而不是指向基础镜像 /usr/bin/python3.12 的符号链接，
 # 这样跨阶段复制到 runtime 后解释器与 shebang 都不会失效。
+# Vendor patches (including the prebuilt Nekolux dashboard under
+# astrbot/dashboard/dist) are installed into the venv so the `astrbot` entrypoint
+# is on PATH and ships with the initial 123456 bootstrap credentials + modal.
 RUN python3.12 -m venv --copies /opt/astrbot/.venv \
     && /opt/astrbot/.venv/bin/python -m pip install --upgrade pip \
-    && /opt/astrbot/.venv/bin/python -m pip install --no-cache-dir -r /opt/astrbot/requirements.txt
+    && /opt/astrbot/.venv/bin/python -m pip install --no-cache-dir -r /opt/astrbot/requirements.txt \
+    && /opt/astrbot/.venv/bin/python -m pip install --no-cache-dir --no-deps -e /opt/astrbot
 
 FROM --platform=$TARGETPLATFORM ${BASE_IMAGE} AS runtime
 
