@@ -44,6 +44,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -59,6 +60,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -1062,6 +1064,8 @@ private fun AstrBotPage(
     onOpenWebConsole: () -> Unit,
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var credentialRefresh by remember { mutableStateOf(0) }
     // Keyed on the runtime state so the card refreshes as soon as the bundled
     // AstrBot writes the credential file, and the disk read stays off the main
     // thread instead of running during composition.
@@ -1069,6 +1073,7 @@ private fun AstrBotPage(
         DashboardCredential.Missing,
         context,
         snapshot.astrBot,
+        credentialRefresh,
     ) {
         value = withContext(Dispatchers.IO) { DashboardBootstrapCredential.read(context) }
     }
@@ -1115,13 +1120,31 @@ private fun AstrBotPage(
         NoteBox(
             when (credential) {
                 is DashboardCredential.Available ->
-                    "初始账号由手机本地随机生成，不写入安装包，只有本应用能读取；首次登录后必须同时更换用户名与密码（至少 8 位，含大小写字母与数字），改密成功后本应用会删除该口令文件。"
+                    if (credential.rotationUnverified) {
+                        "无法确认该口令是否已经轮换（运行时配置无法解析）。请尽快在 AstrBot 面板里完成改密，然后点击下方「删除本机口令文件」，避免明文长期留在磁盘上。"
+                    } else {
+                        "初始账号由手机本地随机生成，不写入安装包，只有本应用能读取；首次登录后必须同时更换用户名与密码（至少 8 位，含大小写字母与数字），改密成功后本应用会删除该口令文件。"
+                    }
                 is DashboardCredential.Unreadable ->
                     "读取初始口令失败：${credential.reason}。可稍后重试，或直接从应用数据目录的 astrbot/data 下查看口令文件。"
                 else ->
                     "初始账号在 AstrBot 首次启动时随机生成；启动值守后本页会自动刷新并显示，首次登录仍需更换用户名与密码。"
             },
         )
+        if (credential is DashboardCredential.Available && credential.rotationUnverified) {
+            Spacer(modifier = Modifier.height(8.dp))
+            NekoButton(
+                text = "删除本机口令文件",
+                onClick = {
+                    scope.launch {
+                        withContext(Dispatchers.IO) { DashboardBootstrapCredential.clear(context) }
+                        credentialRefresh += 1
+                    }
+                },
+                kind = NekoButtonKind.OUTLINE,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
         Spacer(modifier = Modifier.height(12.dp))
         NekoButton(
             text = "打开 AstrBot 网页",

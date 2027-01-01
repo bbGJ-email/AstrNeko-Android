@@ -27,9 +27,15 @@ sealed interface DashboardCredential {
      * Deliberately not a data class: the generated `toString()` would print the
      * password into any log, crash report or debug dump.
      */
-    class Available(val username: String, val password: String) : DashboardCredential {
+    class Available(
+        val username: String,
+        val password: String,
+        /** True when the runtime config could not tell us whether rotation happened. */
+        val rotationUnverified: Boolean = false,
+    ) : DashboardCredential {
         override fun toString(): String =
-            "DashboardCredential.Available(username=$username, password=***)"
+            "DashboardCredential.Available(username=$username, password=***, " +
+                "rotationUnverified=$rotationUnverified)"
     }
 
     /** The file exists but could not be read, parsed or removed. */
@@ -52,7 +58,8 @@ object DashboardBootstrapCredential {
      */
     fun read(context: Context): DashboardCredential {
         val dataDir = File(context.applicationContext.filesDir, DATA_DIR)
-        if (rotationCompleted(dataDir)) {
+        val rotation = rotationState(dataDir)
+        if (rotation == RotationState.COMPLETED) {
             return if (delete(dataDir)) {
                 DashboardCredential.Missing
             } else {
@@ -68,7 +75,11 @@ object DashboardBootstrapCredential {
             if (username.isBlank() || password.isBlank()) {
                 DashboardCredential.Unreadable("口令文件内容不完整")
             } else {
-                DashboardCredential.Available(username, password)
+                DashboardCredential.Available(
+                    username = username,
+                    password = password,
+                    rotationUnverified = rotation == RotationState.UNKNOWN,
+                )
             }
         } catch (e: FileNotFoundException) {
             DashboardCredential.Missing
@@ -89,20 +100,28 @@ object DashboardBootstrapCredential {
     /**
      * The runtime flips `password_change_required` to false once the operator
      * rotated the password, and a config that no longer carries the key is the
-     * same state, so both count as finished.
+     * same state, so both count as finished. An unreadable config yields
+     * [RotationState.UNKNOWN] instead of a silent "not rotated": the caller still
+     * shows the credential but warns that the plaintext file may be stale.
      */
-    private fun rotationCompleted(dataDir: File): Boolean {
+    private fun rotationState(dataDir: File): RotationState {
         val config = File(dataDir, CONFIG_NAME)
-        if (!config.isFile) return false
+        if (!config.isFile) return RotationState.PENDING
         val dashboard = try {
             JSONObject(config.readText()).optJSONObject("dashboard")
         } catch (e: JSONException) {
-            Log.w(TAG, "Cannot parse $CONFIG_NAME, keeping the pending credential: ${e.message}")
-            return false
+            Log.w(TAG, "Cannot parse $CONFIG_NAME, rotation state unknown: ${e.message}")
+            return RotationState.UNKNOWN
         } catch (e: IOException) {
-            Log.w(TAG, "Cannot read $CONFIG_NAME, keeping the pending credential: ${e.message}")
-            return false
-        } ?: return false
-        return !dashboard.optBoolean("password_change_required", false)
+            Log.w(TAG, "Cannot read $CONFIG_NAME, rotation state unknown: ${e.message}")
+            return RotationState.UNKNOWN
+        } ?: return RotationState.PENDING
+        return if (dashboard.optBoolean("password_change_required", false)) {
+            RotationState.PENDING
+        } else {
+            RotationState.COMPLETED
+        }
     }
+
+    private enum class RotationState { PENDING, COMPLETED, UNKNOWN }
 }
