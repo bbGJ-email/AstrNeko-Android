@@ -20,6 +20,7 @@ export const useAuthStore = defineStore("auth", {
     // @ts-ignore
     username: '',
     returnUrl: null,
+    credentialChangeRequired: false,
   }),
   actions: {
     async finishAuthenticatedSession(data: any, continueSetup = false): Promise<void> {
@@ -33,9 +34,9 @@ export const useAuthStore = defineStore("auth", {
       customizer.chatSidebarWidth = clampChatSidebarWidth(preferences.sidebarWidth);
       const passwordUpgradeRequired = !!data?.password_upgrade_required;
       const md5PwdHint = !!data?.md5_pwd_hint;
-      const passwordWarning =
-        !!data?.change_pwd_hint ||
-        (md5PwdHint && !passwordUpgradeRequired);
+      // Rotation is driven only by the explicit hint; the legacy MD5 mirror is
+      // kept for storage fallback and does not by itself require a new password.
+      const passwordWarning = !!data?.change_pwd_hint || passwordUpgradeRequired;
       if (passwordWarning) {
         localStorage.setItem('change_pwd_hint', 'true');
         if (md5PwdHint && !passwordUpgradeRequired) {
@@ -59,7 +60,10 @@ export const useAuthStore = defineStore("auth", {
       );
       this.returnUrl = null;
       if (passwordWarning) {
-        router.replace({ path: '/auth/setup', query: { redirect: installReturnUrl } });
+        // Land on the console shell first; the global modal then performs the
+        // mandatory rotation without exposing the setup page as a separate step.
+        this.credentialChangeRequired = true;
+        router.replace(installReturnUrl || '/welcome');
         return;
       }
       if (continueSetup && data?.onboarding_required === true) {
@@ -191,8 +195,23 @@ export const useAuthStore = defineStore("auth", {
         return false;
       }
     },
+    /**
+     * Re-reads the server-side rotation flag (e.g. after a page refresh inside
+     * the local console). A true value keeps the credential modal mounted.
+     */
+    async refreshCredentialChangeStatus(): Promise<void> {
+      try {
+        const versionRes = await httpClient.get<ApiEnvelope<any>>('/api/stat/version');
+        const data = versionRes.data?.data || {};
+        const required = !!(data.change_pwd_hint || data.password_upgrade_required);
+        if (required) this.credentialChangeRequired = true;
+      } catch {
+        // Keep the current in-memory flag when the status endpoint is unavailable.
+      }
+    },
     logout() {
       this.username = '';
+      this.credentialChangeRequired = false;
       useProviderModelSelection().resetSelection();
       useCustomizerStore().chatNavigationInSidebar = false;
       try {
