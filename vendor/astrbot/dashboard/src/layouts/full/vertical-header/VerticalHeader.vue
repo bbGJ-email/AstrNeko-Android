@@ -482,10 +482,11 @@ function getVersion() {
         data.dashboard_version || undefined,
       );
       const { change_pwd_hint, md5_pwd_hint, password_upgrade_required } = data;
-      if (change_pwd_hint || md5_pwd_hint || password_upgrade_required) {
-        dialog.value = true;
-        accountWarning.value = true;
-        accountWarningUpgrade.value = !!password_upgrade_required;
+      if (change_pwd_hint || password_upgrade_required) {
+        // Rotation happens in the single global CredentialChangeDialog.
+        authStore.credentialChangeRequired = true;
+        accountWarning.value = false;
+        accountWarningUpgrade.value = false;
         accountWarningMd5.value =
           !!md5_pwd_hint && !password_upgrade_required;
         if (
@@ -533,10 +534,9 @@ function initPasswordWarningFromStorage() {
     localStorage.getItem("md5_pwd_hint") === "true";
   const hasPasswordUpgradeRequired =
     localStorage.getItem("password_upgrade_required") === "true";
-  if (hasChangePwdHint || hasMd5PwdHint || hasPasswordUpgradeRequired) {
-    dialog.value = true;
-    accountWarning.value = true;
-    accountWarningUpgrade.value = hasPasswordUpgradeRequired;
+  if (hasChangePwdHint || hasPasswordUpgradeRequired) {
+    authStore.credentialChangeRequired = true;
+    accountWarning.value = false;
     accountWarningMd5.value =
       hasMd5PwdHint && !hasPasswordUpgradeRequired;
   }

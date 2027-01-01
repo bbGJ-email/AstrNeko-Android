@@ -188,5 +188,26 @@
       "title": "No first notice content available",
       "subtitle": "FIRST_NOTICE.md was not found or is empty."
     }
+  },
+  "credentialChange": {
+    "title": "Update your initial account",
+    "subtitle": "On first entry, change both the username and password. The new credentials take effect immediately and are required for the next sign-in.",
+    "notice": "Both the initial username and password are 123456 and are only valid for the first sign-in. Set a new username and a strong password to continue using the console.",
+    "currentPassword": "Current password",
+    "newUsername": "New username",
+    "newPassword": "New password",
+    "confirmPassword": "Confirm new password",
+    "passwordHint": "At least 8 characters with uppercase, lowercase letters and digits",
+    "submit": "Save and continue",
+    "success": "Account and password updated. Returning to sign-in…",
+    "errors": {
+      "currentPasswordRequired": "Enter the current password",
+      "usernameMinLength": "The new username must be at least 3 characters",
+      "usernameNotInitial": "The new username cannot still be 123456",
+      "passwordNotStrong": "The new password must be at least 8 characters with uppercase, lowercase letters and digits",
+      "passwordMismatch": "The new passwords do not match",
+      "passwordNotInitial": "The new password cannot still be the initial or current password",
+      "updateFailed": "Update failed, please try again"
+    }
   }
 }

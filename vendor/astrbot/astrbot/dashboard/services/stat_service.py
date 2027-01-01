@@ -40,8 +40,11 @@ from astrbot.core.desktop_runtime import (
 from astrbot.core.umo_alias import build_umo_alias_map, serialize_umo_alias
 from astrbot.core.utils.astrbot_path import get_astrbot_data_path, get_astrbot_path
 from astrbot.core.utils.auth_password import (
+    BOOTSTRAP_USERNAME,
+    DEFAULT_BOOTSTRAP_PASSWORD,
     is_default_dashboard_password,
     is_md5_dashboard_password,
+    verify_dashboard_password,
 )
 from astrbot.core.utils.storage_cleaner import StorageCleaner
 from astrbot.core.utils.version_comparator import VersionComparator
@@ -129,7 +132,11 @@ class StatService:
         username = self.config["dashboard"]["username"]
         password = get_dashboard_password_hash(self.config, upgraded=True)
         return (
-            username == "astrbot" and is_default_dashboard_password(password)
+            (
+                username == BOOTSTRAP_USERNAME
+                and verify_dashboard_password(password, DEFAULT_BOOTSTRAP_PASSWORD)
+            )
+            or (username == "astrbot" and is_default_dashboard_password(password))
         ) and not DEMO_MODE
 
     async def get_version(self) -> dict:

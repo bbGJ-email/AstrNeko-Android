@@ -15,7 +15,7 @@
 ## 构建
 
 安装 Android SDK platform 37.2、build-tools 37.0.0、NDK 29.0.14206865 和 Java 21 JDK，然后执行 `./gradlew :app:assembleDebug`。
-Gradle Wrapper 固定使用 Gradle 9.6.0。GitHub Actions 会安装相同的 Android 平台、构建工具和 NDK，编译 ARM64 PRoot 库，创建 Python 3.12 ARM64 AstrBot 根文件系统，并将根文件系统归档打入 Debug APK。没有该自动生成归档的开发工作区仍可使用公共 OneBot 桥接，并会将 AstrBot 标记为降级状态。
+Gradle Wrapper 固定使用 Gradle 9.6.0。GitHub Actions 会安装相同的 Android 平台、构建工具和 NDK，编译 ARM64 PRoot 库，创建 Python 3.12 ARM64 AstrBot 根文件系统，并将根文件系统归档打入 Debug APK 和 Release 候选 APK。没有该自动生成归档的开发工作区仍可使用公共 OneBot 桥接，并会将 AstrBot 标记为降级状态。
 
 ## 运行时与本地 QQ 签名器
 
@@ -33,3 +33,19 @@ Acidify 通过 Java `ServiceLoader` 获取 `AndroidSignProvider`。发布版签�
 ## 许可证
 
 组合项目采用 AGPL-3.0-only 发布。`NOTICE.md` 保留了所有随仓库提供的组件的上游许可证文件和署名信息。
+
+## 应用控制台、账号凭证与仪表盘
+
+Android 应用采用参考 Nekolux-Reborn 控制台设计的界面，包括浅色/深色 Material 3 主题、紫色强调色、中性色表面、圆角卡片和侧边栏布局。页面包含总览、AstrBot 和协议端标签。
+
+### 初始账号
+
+| 界面 | 初始用户名 | 初始密码 | 首次启动行为 |
+| --- | --- | --- | --- |
+| 应用内控制台和协议面板 | `123456` | `123456` | 首次登录成功后会强制打开持久化修改窗口；完成账号和密码更新之前不能继续使用其他功能。 |
+| AstrBot 仪表盘（内嵌 WebView，`http://127.0.0.1:6185`） | `123456` | `123456` | 首次登录后进入普通控制台并打开“请修改初始账户”窗口；用户名和密码均为必填项，且会拒绝弱密码或初始凭证。 |
+
+- 应用账号保存在 `ConsoleCredentialStore`，使用 Keystore 封装，并以 AES-GCM 和 PBKDF2-SHA256 哈希保护；不会持久化明文密码。
+- 内置 AstrBot 首次启动时会生成 `123456` 初始凭证，并设置 `password_change_required = true`、`username = "123456"`。`AstrBotRuntime` 会在 `data/cmd_config.json` 中写入空仪表盘哈希，从而触发首次启动初始化。
+- 更新后密码至少需要 8 个字符，并同时包含大小写字母和数字；新用户名至少 3 个字符，且不能继续使用 `123456`。修改结果会跨重启保留，不会自动重置。
+- AstrBot 仪表盘内嵌 WebView 只允许访问回环地址。

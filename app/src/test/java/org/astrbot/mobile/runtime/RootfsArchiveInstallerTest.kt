@@ -5,6 +5,8 @@ import java.io.ByteArrayOutputStream
 import java.nio.file.Files
 import java.util.zip.GZIPOutputStream
 import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -33,6 +35,23 @@ class RootfsArchiveInstallerTest {
                 GZIPOutputStream(output).use { it.write(tarArchive()) }
             }.toByteArray()
             RootfsArchiveInstaller.extractTarArchive(ByteArrayInputStream(compressed), destination)
+
+            val shell = destination.resolve("bin/sh")
+            assertTrue(shell.isFile)
+            assertArrayEquals(payload, shell.readBytes())
+        } finally {
+            destination.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun treatsNulTypeFlagAsRegularFile() {
+        val destination = Files.createTempDirectory("astrbot-rootfs-nul-type-test").toFile()
+        try {
+            RootfsArchiveInstaller.extractTarArchive(
+                ByteArrayInputStream(tarArchive(typeFlag = '\u0000')),
+                destination,
+            )
 
             val shell = destination.resolve("bin/sh")
             assertTrue(shell.isFile)
@@ -84,9 +103,49 @@ class RootfsArchiveInstallerTest {
         }
     }
 
-    private fun tarArchive(): ByteArray = ByteArrayOutputStream().also { output ->
+    @Test
+    fun rejectsEntriesThatEscapeTheRootfs() {
+        assertRejected("astrbot-rootfs-dotdot-test", tarArchive(name = "../escape.sh"))
+    }
+
+    @Test
+    fun rejectsEntriesWithAbsolutePaths() {
+        assertRejected("astrbot-rootfs-absolute-test", tarArchive(name = "/etc/passwd"))
+    }
+
+    @Test
+    fun rejectsPaxEntriesThatEscapeTheRootfs() {
+        val paxHeader = paxRecord("path", "../escape.sh")
+        val archive = ByteArrayOutputStream().also { output ->
+            writeEntry(output, tarHeader(".", 0, '5'), ByteArray(0))
+            writeEntry(output, tarHeader("PaxHeaders/escape.sh", paxHeader.size, 'x'), paxHeader)
+            writeEntry(output, tarHeader("escape.sh", payload.size, '0'), payload)
+            output.write(ByteArray(1024))
+        }.toByteArray()
+        assertRejected("astrbot-rootfs-pax-dotdot-test", archive)
+    }
+
+    private fun assertRejected(prefix: String, archive: ByteArray) {
+        val destination = Files.createTempDirectory(prefix).toFile()
+        val escaped = destination.parentFile.resolve("escape.sh")
+        try {
+            assertThrows(IllegalArgumentException::class.java) {
+                RootfsArchiveInstaller.extractTarArchive(ByteArrayInputStream(archive), destination)
+            }
+            assertFalse(escaped.exists())
+        } finally {
+            destination.deleteRecursively()
+            escaped.delete()
+        }
+    }
+
+    private fun tarArchive(
+        name: String = "bin/sh",
+        typeFlag: Char = '0',
+        content: ByteArray = payload,
+    ): ByteArray = ByteArrayOutputStream().also { output ->
         writeEntry(output, tarHeader(".", 0, '5'), ByteArray(0))
-        writeEntry(output, tarHeader("bin/sh", payload.size, '0'), payload)
+        writeEntry(output, tarHeader(name, content.size, typeFlag), content)
         output.write(ByteArray(1024))
     }.toByteArray()
 
@@ -96,6 +155,12 @@ class RootfsArchiveInstallerTest {
             .toByteArray()
             .copyInto(header, destinationOffset = 124)
         header[156] = type.code.toByte()
+        // 标准 tar 头校验和：计算时把 chksum 字段视为 8 个空格，求和后写成 6 位八进制 + NUL + 空格。
+        java.util.Arrays.fill(header, 148, 156, ' '.code.toByte())
+        val checksum = header.sumOf { it.toInt() and 0xFF }
+        (java.lang.Long.toOctalString(checksum.toLong()).padStart(6, '0') + "\u0000 ")
+            .toByteArray()
+            .copyInto(header, destinationOffset = 148)
     }
 
     private fun writeEntry(output: ByteArrayOutputStream, header: ByteArray, data: ByteArray) {

@@ -18,6 +18,8 @@ from astrbot.core.desktop_runtime import (
     verify_desktop_session_secret,
 )
 from astrbot.core.utils.auth_password import (
+    BOOTSTRAP_USERNAME,
+    DEFAULT_BOOTSTRAP_PASSWORD,
     is_default_dashboard_password,
     is_md5_dashboard_password,
     validate_dashboard_password,
@@ -367,6 +369,16 @@ class AuthService:
             self.config,
         )
         if (
+            not self.demo_mode
+            and username == BOOTSTRAP_USERNAME
+            and verify_dashboard_password(password, DEFAULT_BOOTSTRAP_PASSWORD)
+        ):
+            # The packaged bootstrap credential is single-use: even a migrated
+            # profile that never recorded the change flag must rotate it.
+            change_pwd_hint = True
+            if not password_change_required:
+                await set_password_change_required(self.db, self.config, True)
+        if (
             storage_upgraded
             and username == "astrbot"
             and is_default_dashboard_password(password)
@@ -414,12 +426,19 @@ class AuthService:
 
         new_pwd = post_data.get("new_password", None)
         new_username = post_data.get("new_username", None)
+        bootstrap_credentials = self.config["dashboard"][
+            "username"
+        ] == BOOTSTRAP_USERNAME and verify_dashboard_password(
+            password, DEFAULT_BOOTSTRAP_PASSWORD
+        )
         password_change_required = await is_password_change_required(
             self.db,
             self.config,
         )
         if (not storage_upgraded or password_change_required) and not new_pwd:
             return self.error("请设置新密码以完成安全升级")
+        if bootstrap_credentials and not new_pwd:
+            return self.error("首次登录必须同时更换用户名和密码")
         if not new_pwd and not new_username:
             return self.error("新用户名和新密码不能同时为空")
 
@@ -428,6 +447,11 @@ class AuthService:
             if not isinstance(new_username, str) or len(new_username.strip()) < 3:
                 return self.error("用户名长度至少3位")
             username_to_save = new_username.strip()
+        if bootstrap_credentials:
+            if not username_to_save or username_to_save == BOOTSTRAP_USERNAME:
+                return self.error("首次登录必须同时更换用户名和密码")
+            if isinstance(new_pwd, str) and new_pwd == req_password:
+                return self.error("新密码不得与初始密码相同")
 
         if new_pwd:
             if not isinstance(new_pwd, str):
@@ -473,6 +497,13 @@ class AuthService:
             self.config,
         )
         if password_change_required:
+            return True
+        if dashboard_config.get(
+            "username"
+        ) == BOOTSTRAP_USERNAME and verify_dashboard_password(
+            get_dashboard_password_hash(self.config, upgraded=True),
+            DEFAULT_BOOTSTRAP_PASSWORD,
+        ):
             return True
 
         storage_upgraded = await is_password_storage_upgraded(self.db, self.config)

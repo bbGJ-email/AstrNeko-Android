@@ -188,5 +188,26 @@
       "title": "暂无首次提示内容",
       "subtitle": "未找到 FIRST_NOTICE.md 或文件为空。"
     }
+  },
+  "credentialChange": {
+    "title": "请修改初始账户",
+    "subtitle": "首次进入控制台需同时更换用户名与密码；修改后立即生效，下次登录请使用新账户。",
+    "notice": "初始用户名与初始密码均为 123456，仅用于首次登录。请设置新的用户名与强密码以继续使用控制台。",
+    "currentPassword": "当前密码",
+    "newUsername": "新用户名",
+    "newPassword": "新密码",
+    "confirmPassword": "确认新密码",
+    "passwordHint": "至少 8 位，且包含大写字母、小写字母和数字",
+    "submit": "保存并继续",
+    "success": "账户与密码已更新，即将返回登录页面…",
+    "errors": {
+      "currentPasswordRequired": "请输入当前密码",
+      "usernameMinLength": "新用户名长度至少 3 位",
+      "usernameNotInitial": "新用户名不能继续使用初始用户名 123456",
+      "passwordNotStrong": "新密码至少 8 位，且包含大写字母、小写字母和数字",
+      "passwordMismatch": "两次输入的新密码不一致",
+      "passwordNotInitial": "新密码不能继续使用初始密码或与当前密码相同",
+      "updateFailed": "修改失败，请重试"
+    }
   }
 }
