@@ -1,56 +1,35 @@
-# AstrBot Mobile
+# AstrBot Mobile 移动版
 
-Android monorepo for a local AstrBot runtime and an Android QQ protocol adapter.
+这是一个 Android 单仓项目，用于在本地运行 AstrBot，并提供 Android QQ 协议适配器。
 
-## Current project shape
+## 当前项目结构
 
-- `app/`: Android shell, foreground service, settings and protocol controls.
-- `protocol/`: OneBot 11/12 event and action adapters.
-- `runtime/`: app-private Linux userspace bootstrap and AstrBot process supervisor.
-- `plugins/`: AstrBot platform adapter and chat-style plugin.
-- `vendor/`: pinned upstream source snapshots and notices.
+- `app/`：Android 外壳、前台服务、设置页面和协议控制。
+- `protocol/`：OneBot 11/12 事件与动作适配器。
+- `runtime/`：应用私有 Linux 用户空间初始化和 AstrBot 进程监管。
+- `plugins/`：AstrBot 平台适配器和聊天风格插件。
+- `vendor/`：固定版本的上游源码快照及第三方声明。
 
-The first device target is ARM64 Android 8.0 or newer. AstrBot will run from an
-app-private Linux userspace; QQ protocol sessions are designed to run in the
-Android process through Acidify. No Nekolux-Reborn source is included.
+首个设备目标为 ARM64 Android 8.0 及更高版本。AstrBot 在应用私有 Linux 用户空间中运行；QQ 协议会通过 Acidify 在 Android 进程内运行。本仓库不包含 Nekolux-Reborn 源码。
 
-## Build
+## 构建
 
-Install Android SDK platform 37.2, build-tools 37.0.0, NDK 29.0.14206865, and a Java 21 JDK, then run `./gradlew :app:assembleDebug`.
-The wrapper is pinned to Gradle 9.6.0. GitHub Actions installs the same Android
-platform, build tools and NDK, builds the ARM64 PRoot libraries, creates the
-Python 3.12 ARM64 AstrBot rootfs, and bundles the rootfs archive into the debug
-APK. A development checkout without that generated archive remains usable for
-the public OneBot bridge and reports AstrBot as degraded.
+安装 Android SDK platform 37.2、build-tools 37.0.0、NDK 29.0.14206865 和 Java 21 JDK，然后执行 `./gradlew :app:assembleDebug`。
+Gradle Wrapper 固定使用 Gradle 9.6.0。GitHub Actions 会安装相同的 Android 平台、构建工具和 NDK，编译 ARM64 PRoot 库，创建 Python 3.12 ARM64 AstrBot 根文件系统，并将根文件系统归档打入 Debug APK。没有该自动生成归档的开发工作区仍可使用公共 OneBot 桥接，并会将 AstrBot 标记为降级状态。
 
-## Runtime and local QQ signer
+## 运行时与本地 QQ 签名器
 
-The foreground service owns the protocol bridge, Android Keystore session vault,
-and AstrBot supervisor. AstrBot requires an ARM64 Linux rootfs plus Android-packaged
-PRoot/loader libraries; the supervisor starts it only when all runtime artifacts
-are present and restarts the guest process after an unexpected exit. The built-in
-AstrBot `aiocqhttp` adapter listens on `127.0.0.1:6198` for the app's internal
-OneBot 11 reverse-WebSocket client. The user-selected public OneBot 11/12 endpoint
-is served separately on port 6199. Development APKs without the rootfs/PRoot
-payload keep the public protocol endpoint available and report AstrBot as degraded.
+前台服务负责协议桥接、Android Keystore 会话保险箱和 AstrBot 进程监管。AstrBot 需要 ARM64 Linux 根文件系统以及打包进 Android 的 PRoot/loader 库；只有所有运行时文件都存在时，监管器才会启动它，并在客户进程意外退出后重启。内置 AstrBot `aiocqhttp` 适配器在 `127.0.0.1:6198` 监听应用内部的 OneBot 11 反向 WebSocket。用户选择的公共 OneBot 11/12 端点单独在 6199 端口提供。没有根文件系统或 PRoot 载荷的开发 APK 仍会保留公共协议端点，并将 AstrBot 标记为降级状态。
 
-Acidify receives an `AndroidSignProvider` through Java `ServiceLoader`. The
-release signer package is injected into the APK as a local provider; the app does
-not fall back to a remote signing URL. Captcha and SMS callbacks are presented in
-the Compose UI and updated session stores are encrypted with Android Keystore.
+Acidify 通过 Java `ServiceLoader` 获取 `AndroidSignProvider`。发布版签名器作为本地提供程序注入 APK，应用不会回退到远程签名 URL。验证码和短信验证码回调会在 Compose 界面中显示，更新后的会话存储使用 Android Keystore 加密。
 
-The reproducible native build entrypoint is `scripts/proot/build.sh`. It pins
-the PRoot and talloc source archives by SHA-256 and writes the extracted native
-executables into `app/src/main/jniLibs/arm64-v8a/`. The CI workflow runs this
-step before packaging the APK.
+可复现的原生构建入口是 `scripts/proot/build.sh`。脚本通过 SHA-256 固定 PRoot 和 talloc 源码归档，并将提取后的原生可执行文件写入 `app/src/main/jniLibs/arm64-v8a/`。CI 工作流会在打包 APK 前执行该步骤。
 
-The active endpoint is selected in the app so only one dialect handles a QQ
-account at a time:
+应用中可以选择当前端点，因此同一个 QQ 账号同一时间只由一种方言处理：
 
-- OneBot 11: `ws://127.0.0.1:6199/ws`
-- OneBot 12: `ws://127.0.0.1:6199/onebot/v12`
+- OneBot 11：`ws://127.0.0.1:6199/ws`
+- OneBot 12：`ws://127.0.0.1:6199/onebot/v12`
 
-## License
+## 许可证
 
-The combined project is released under AGPL-3.0-only. Vendored components retain
-their upstream license files and attribution in `NOTICE.md`.
+组合项目采用 AGPL-3.0-only 发布。`NOTICE.md` 保留了所有随仓库提供的组件的上游许可证文件和署名信息。
