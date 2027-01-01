@@ -114,7 +114,6 @@ class AstrBotRuntime(context: Context, private val scope: CoroutineScope) {
     }
 
     private fun installBundledAssets() {
-        val bundledRoot = "astrbot"
         // Older builds copied this large archive into app-private storage before the
         // installer streamed it directly from AssetManager. The cleanup runs before the
         // asset listing check so stale duplicates are removed even when the bundled tree
@@ -125,9 +124,9 @@ class AstrBotRuntime(context: Context, private val scope: CoroutineScope) {
                 Log.w(TAG, "Unable to delete stale rootfs archive ${stale.absolutePath}")
             }
         }
-        val entries = appContext.assets.list(bundledRoot).orEmpty()
+        val entries = appContext.assets.list(BUNDLED_ASSET_ROOT).orEmpty()
         if (entries.isEmpty()) return
-        copyAssetTree(appContext.assets, bundledRoot, root)
+        copyAssetTree(appContext.assets, BUNDLED_ASSET_ROOT, root)
     }
 
     /** Seed the local AstrBot profile with its private reverse-WS QQ adapter. */
@@ -174,7 +173,7 @@ class AstrBotRuntime(context: Context, private val scope: CoroutineScope) {
     private fun copyAssetTree(assets: AssetManager, assetPath: String, destination: File) {
         destination.mkdirs()
         for (name in assets.list(assetPath).orEmpty()) {
-            if (assetPath == "astrbot" && name in ROOTFS_ARCHIVE_ASSET_NAMES) continue
+            if (assetPath == BUNDLED_ASSET_ROOT && name in ROOTFS_ARCHIVE_ASSET_NAMES) continue
             val childAsset = "$assetPath/$name"
             val childFile = File(destination, name)
             val children = assets.list(childAsset).orEmpty()
@@ -191,6 +190,7 @@ class AstrBotRuntime(context: Context, private val scope: CoroutineScope) {
 
     private companion object {
         const val TAG = "AstrBotRuntime"
+        const val BUNDLED_ASSET_ROOT = "astrbot"
         const val RESTART_DELAY_MS = 2_000L
         const val LOCAL_PLATFORM_ID = "astrneko-local-qq"
         const val ASTRBOT_ONEBOT_PORT = 6198
