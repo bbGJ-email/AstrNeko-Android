@@ -42,7 +42,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -57,6 +59,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -69,19 +74,17 @@ import org.astrbot.mobile.runtime.ComponentState
 import org.astrbot.mobile.runtime.ConsoleAccountRules
 import org.astrbot.mobile.runtime.ConsoleCredentialStore
 import org.astrbot.mobile.runtime.DashboardBootstrapCredential
+import org.astrbot.mobile.runtime.DashboardCredential
 import org.astrbot.mobile.runtime.ProtocolVersion
 import org.astrbot.mobile.runtime.RuntimeSnapshot
 import org.astrbot.mobile.runtime.RuntimeState
+import org.astrbot.mobile.web.WebConsoleController
 import org.astrbot.mobile.web.WebConsoleStatus
 
 private const val ASTRBOT_WEB_URL = "http://127.0.0.1:6185"
 private const val WEB_CONSOLE_URL = "http://127.0.0.1:6200"
 private const val ONEBOT_PUBLIC_HOST = "127.0.0.1:6199"
 private const val ASTRBOT_ONEBOT_URL = "ws://127.0.0.1:6198/ws"
-
-/** The token rides along in the query string so the page can store it on first load. */
-private fun webConsoleUrl(token: String): String =
-    if (token.isBlank()) WEB_CONSOLE_URL else "$WEB_CONSOLE_URL?token=$token"
 
 private enum class ConsoleTab(val label: String, val glyph: String) {
     OVERVIEW("概览", "◇"),
@@ -115,7 +118,6 @@ fun NekoluxConsoleApp(
     var darkTheme by rememberSaveable { mutableStateOf(initialDarkTheme) }
     val snapshot by RuntimeState.snapshot.collectAsState()
     val authPrompt by AuthPromptBroker.prompt.collectAsState()
-    val webConsole by WebConsoleStatus.state.collectAsState()
 
     NekoluxTheme(darkTheme = darkTheme) {
         Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -158,7 +160,7 @@ fun NekoluxConsoleApp(
                             onProtocolSelect = onProtocolSelect,
                             onQqLogin = onLogin,
                             onOpenWebConsole = { webConsoleOpen = true },
-                            onOpenConsole = { onOpenConsole(webConsoleUrl(webConsole.token)) },
+                            onOpenConsole = { onOpenConsole(WEB_CONSOLE_URL) },
                         )
                     }
                 }
@@ -1068,7 +1070,17 @@ private fun AstrBotPage(
     onOpenConsole: () -> Unit,
 ) {
     val context = LocalContext.current
-    val bootstrapCredentials = remember { DashboardBootstrapCredential.read(context) }
+    val scope = rememberCoroutineScope()
+    // Keyed on the runtime state so the card refreshes as soon as the bundled
+    // AstrBot writes the credential file, and the disk read stays off the main
+    // thread instead of running during composition.
+    val bootstrapCredential by produceState<DashboardCredential>(
+        DashboardCredential.Missing,
+        context,
+        snapshot.astrBot,
+    ) {
+        value = withContext(Dispatchers.IO) { DashboardBootstrapCredential.read(context) }
+    }
     val webConsole by WebConsoleStatus.state.collectAsState()
     PageHeader(title = "AstrBot", description = "手机同时负责 AstrBot 运行时与协议端，可直接用浏览器访问控制台。")
 
@@ -1104,16 +1116,20 @@ private fun AstrBotPage(
         CardDescription("在浏览器中打开 AstrBot 的完整控制台，管理模型、插件、知识库与平台配置。")
         Spacer(modifier = Modifier.height(10.dp))
         InfoRow("访问地址", ASTRBOT_WEB_URL, mono = true)
-        if (bootstrapCredentials != null) {
-            InfoRow("初始用户名", bootstrapCredentials.first, mono = true)
-            InfoRow("初始密码", bootstrapCredentials.second, mono = true)
+        val credential = bootstrapCredential
+        if (credential is DashboardCredential.Available) {
+            InfoRow("初始用户名", credential.username, mono = true)
+            InfoRow("初始密码", credential.password, mono = true)
         }
         Spacer(modifier = Modifier.height(10.dp))
         NoteBox(
-            if (bootstrapCredentials != null) {
-                "初始账号由手机本地随机生成，不写入安装包，只有本应用能读取；首次登录后必须同时更换用户名与密码（至少 8 位，含大小写字母与数字），改密成功后该口令随即失效。"
-            } else {
-                "初始账号在 AstrBot 首次启动时随机生成；启动值守后回到本页即可查看，首次登录仍需更换用户名与密码。"
+            when (credential) {
+                is DashboardCredential.Available ->
+                    "初始账号由手机本地随机生成，不写入安装包，只有本应用能读取；首次登录后必须同时更换用户名与密码（至少 8 位，含大小写字母与数字），改密成功后本应用会删除该口令文件。"
+                is DashboardCredential.Unreadable ->
+                    "读取初始口令失败：${credential.reason}。可稍后重试，或直接从应用数据目录的 astrbot/data 下查看口令文件。"
+                else ->
+                    "初始账号在 AstrBot 首次启动时随机生成；启动值守后本页会自动刷新并显示，首次登录仍需更换用户名与密码。"
             },
         )
         Spacer(modifier = Modifier.height(12.dp))
@@ -1135,12 +1151,13 @@ private fun AstrBotPage(
         }
         Spacer(modifier = Modifier.height(10.dp))
         NoteBox(
-            if (webConsole.token.isNotBlank()) {
-                "回环地址对同设备的所有应用可见，因此操作接口需要上面这次启动随机生成的访问口令；口令已随「在浏览器打开控制台」带入，无需手动填写。"
-            } else if (webConsole.error != null) {
-                "控制台未能启动：${webConsole.error}；其余功能不受影响。"
-            } else {
-                "控制台启动后会在这里显示本次进程的访问口令，浏览器打开时自动携带。"
+            when {
+                webConsole.token.isNotBlank() ->
+                    "回环地址对同设备的所有应用可见，因此操作接口需要上面这次启动随机生成的访问口令。口令不会写进 URL，请在页面点击「输入访问口令」后粘贴；页面只把它保存在当前标签页并随请求头发送。"
+                webConsole.error != null ->
+                    "控制台未能启动：${webConsole.error}；其余功能不受影响，可点击下方「重试启动控制台」。"
+                else ->
+                    "控制台启动后会在这里显示本次进程的访问口令。"
             },
         )
         Spacer(modifier = Modifier.height(12.dp))
@@ -1150,6 +1167,19 @@ private fun AstrBotPage(
             kind = NekoButtonKind.OUTLINE,
             modifier = Modifier.fillMaxWidth(),
         )
+        if (webConsole.error != null) {
+            Spacer(modifier = Modifier.height(8.dp))
+            NekoButton(
+                text = "重试启动控制台",
+                onClick = {
+                    scope.launch {
+                        withContext(Dispatchers.IO) { WebConsoleController.restart(context) }
+                    }
+                },
+                kind = NekoButtonKind.OUTLINE,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
     }
 
     NekoCard {

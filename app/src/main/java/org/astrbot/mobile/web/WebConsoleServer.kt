@@ -3,6 +3,7 @@ package org.astrbot.mobile.web
 import android.content.Context
 import android.util.Log
 import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.Application
 import io.ktor.server.application.ApplicationCall
@@ -27,32 +28,38 @@ import org.astrbot.mobile.runtime.RuntimeState
  * loopback only, exactly like the OneBot bridge, so nothing is exposed to the
  * network.
  *
- * Loopback is still shared with every other app on the device, so every
- * API route requires the per-launch token that [WebConsoleStatus] hands to the
- * Compose console.
+ * Loopback is still shared with every other app on the device, so every API
+ * route requires the per-launch token that [WebConsoleStatus] hands to the
+ * Compose console. The token is only accepted from a request header: query
+ * parameters end up in the address bar, history and access logs.
  */
 class WebConsoleServer(private val context: Context) {
     private var engine: EmbeddedServer<*, *>? = null
     private var indexHtml: String = FALLBACK_HTML
     private val token: String = WebConsoleAuth.generate()
 
+    /** Binds the console; returns false when the port cannot be claimed. */
     @Synchronized
-    fun start() {
-        if (engine != null) return
-        indexHtml = runCatching {
+    fun start(): Boolean {
+        if (engine != null) return true
+        indexHtml = try {
             context.assets.open(INDEX_ASSET).bufferedReader().use { it.readText() }
-        }.getOrElse {
-            Log.w(TAG, "Web console asset missing: ${it.message}")
+        } catch (e: Exception) {
+            Log.w(TAG, "Web console asset missing: ${e.message}")
             FALLBACK_HTML
         }
         val url = "http://$HOST:$PORT"
-        runCatching {
+        return try {
             engine = embeddedServer(CIO, host = HOST, port = PORT) { module() }.start(wait = false)
             WebConsoleStatus.markRunning(url, token)
             Log.i(TAG, "Web console listening on $url")
-        }.onFailure {
-            Log.w(TAG, "Unable to start web console: ${it.message}")
-            WebConsoleStatus.markFailed(it.message)
+            true
+        } catch (e: Exception) {
+            // Only recoverable failures (port in use, no loopback, missing IO)
+            // are handled here so fatal errors still crash loudly.
+            Log.w(TAG, "Unable to start web console: ${e.message}")
+            WebConsoleStatus.markFailed(e.message ?: e.javaClass.simpleName)
+            false
         }
     }
 
@@ -123,15 +130,13 @@ class WebConsoleServer(private val context: Context) {
     }
 
     private fun ApplicationCall.providedToken(): String? {
-        val header = request.headers["Authorization"]
+        val bearer = request.headers[HttpHeaders.Authorization]
             ?.trim()
             ?.removePrefix("Bearer ")
             ?.trim()
             ?.takeIf { it.isNotEmpty() }
-        if (header != null) return header
-        val custom = request.headers[TOKEN_HEADER]?.trim()?.takeIf { it.isNotEmpty() }
-        if (custom != null) return custom
-        return request.queryParameters["token"]?.trim()?.takeIf { it.isNotEmpty() }
+        if (bearer != null) return bearer
+        return request.headers[TOKEN_HEADER]?.trim()?.takeIf { it.isNotEmpty() }
     }
 
     private suspend fun handle(call: ApplicationCall, action: () -> Unit) {
@@ -147,6 +152,9 @@ class WebConsoleServer(private val context: Context) {
         runCatching { receiveText() }.getOrNull()?.let(WebConsoleJson::parse) ?: emptyMap()
 
     private suspend fun ApplicationCall.respondJson(json: String, status: HttpStatusCode = HttpStatusCode.OK) {
+        // Responses carry runtime state and credentials hints; never let a
+        // browser or proxy keep a copy.
+        response.headers.append(HttpHeaders.CacheControl, "no-store")
         respondText(json, ContentType.Application.Json, status)
     }
 

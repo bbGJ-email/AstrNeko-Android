@@ -35,14 +35,19 @@ jobs:
               else
                 # 新建分支（before 为全 0）或强推后旧提交不可达时，只比较 HEAD
                 # 单个提交会漏掉更早提交里的改动，因此改为与默认分支的 merge-base 比较。
+                # 该 job 的 checkout 必须是 fetch-depth: 0，否则历史被截断会让 merge-base 失效。
                 default_branch='${{ github.event.repository.default_branch }}'
                 git fetch --no-tags origin "+refs/heads/${default_branch}:refs/remotes/origin/${default_branch}" || true
                 base="$(git merge-base "origin/${default_branch}" HEAD || true)"
-                if [ -n "${base}" ]; then
+                head_sha="$(git rev-parse HEAD)"
+                changed=""
+                if [ -n "${base}" ] && [ "${base}" != "${head_sha}" ]; then
                   changed="$(git diff --name-only "${base}..HEAD")"
-                else
-                  # 无法可靠判定变更范围时按「相关」处理：宁可多跑一次构建，
-                  # 也不能让必需检查在未构建的情况下变成绿色。
+                fi
+                # base 为空、base 就是 HEAD（向默认分支本身强推）或差异为空时无法判定
+                # 变更范围，一律按「相关」处理：宁可多跑一次构建，也不能让必需检查
+                # 在未构建的情况下变成绿色。
+                if [ -z "${changed}" ]; then
                   echo "relevant=true" >> "$GITHUB_OUTPUT"
                   exit 0
                 fi

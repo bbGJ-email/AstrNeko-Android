@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="referrer" content="no-referrer" />
   <title>AstrNeko 控制台</title>
   <style>
     :root {
@@ -322,6 +323,7 @@
         <div class="actions">
           <button class="primary" id="service-start" type="button">启动值守</button>
           <button class="ghost" id="service-stop" type="button">停止服务</button>
+          <button class="ghost" id="token-input" type="button" hidden>输入访问口令</button>
         </div>
       </div>
 
@@ -397,22 +399,14 @@
       let toastTimer = null;
       let latest = null;
 
-      // 回环地址对同设备的其他应用同样可见，因此 /api/* 需要 App 内展示的一次性口令。
-      // 口令可来自 ?token= 查询参数（App 直接拼好），也可来自上次输入后保存的本地存储。
+      // 回环地址对同设备的其他应用同样可见，因此操作接口需要 App 内展示的访问口令。
+      // 口令只存在本次标签页的 sessionStorage，并只通过 Authorization 头发送：
+      // 不走 URL 查询参数，避免进入地址栏、历史记录与访问日志；失效后立即清除。
+      const TOKEN_KEY = "astrneko-console-token";
       let consoleToken = "";
-      try { consoleToken = localStorage.getItem("astrneko-console-token") || ""; } catch (e) {}
-
-      (function captureTokenFromUrl() {
-        let params;
-        try { params = new URLSearchParams(window.location.search); } catch (e) { return; }
-        const fromUrl = params.get("token");
-        if (!fromUrl) return;
-        consoleToken = fromUrl.trim();
-        try { localStorage.setItem("astrneko-console-token", consoleToken); } catch (e) {}
-        params.delete("token");
-        const query = params.toString();
-        history.replaceState(null, "", window.location.pathname + (query ? "?" + query : ""));
-      })();
+      let awaitingToken = false;
+      let pollTimer = null;
+      try { consoleToken = sessionStorage.getItem(TOKEN_KEY) || ""; } catch (e) {}
 
       function authHeaders(extra) {
         const headers = Object.assign({}, extra || {});
@@ -422,6 +416,16 @@
         return headers;
       }
 
+      function forgetToken() {
+        consoleToken = "";
+        try { sessionStorage.removeItem(TOKEN_KEY); } catch (e) {}
+      }
+
+      function rememberToken(value) {
+        consoleToken = value;
+        try { sessionStorage.setItem(TOKEN_KEY, value); } catch (e) {}
+      }
+
       function askConsoleToken() {
         let input = null;
         try {
@@ -429,10 +433,28 @@
         } catch (e) {
           return false;
         }
-        if (!input) return false;
-        consoleToken = input.trim();
-        try { localStorage.setItem("astrneko-console-token", consoleToken); } catch (e) {}
+        if (!input || !input.trim()) return false;
+        rememberToken(input.trim());
         return true;
+      }
+
+      function stopPolling() {
+        if (pollTimer === null) return;
+        clearInterval(pollTimer);
+        pollTimer = null;
+      }
+
+      function resumePolling() {
+        if (pollTimer !== null) return;
+        pollTimer = setInterval(refresh, 2500);
+      }
+
+      // 401 后停止轮询并交给用户手动补填口令，避免每轮轮询都弹一个模态框。
+      function requireToken(message) {
+        awaitingToken = true;
+        stopPolling();
+        setValue("detail-text", message || "需要控制台口令：请点击「输入访问口令」。");
+        document.getElementById("token-input").hidden = false;
       }
 
       function showToast(message, bad) {
@@ -490,17 +512,16 @@
         setValue("protocol-endpoint", "当前端点：" + (state.oneBotEndpoint || "--"));
       }
 
-      async function refresh(retried) {
+      async function refresh() {
+        if (awaitingToken) return;
         try {
           const response = await fetch("/api/state", {
             cache: "no-store",
             headers: authHeaders(),
           });
           if (response.status === 401) {
-            setValue("detail-text", "缺少控制台口令：请填写 App 内显示的口令。");
-            if (!retried && askConsoleToken()) {
-              await refresh(true);
-            }
+            forgetToken();
+            requireToken("控制台口令无效或已过期：请点击「输入访问口令」，口令在 App 内「AstrBot」页显示。");
             return;
           }
           if (!response.ok) return;
@@ -510,7 +531,11 @@
         }
       }
 
-      async function post(path, body, retried) {
+      async function post(path, body) {
+        if (awaitingToken) {
+          showToast("请先输入控制台口令", true);
+          return;
+        }
         try {
           const response = await fetch(path, {
             method: "POST",
@@ -518,10 +543,9 @@
             body: JSON.stringify(body || {}),
           });
           if (response.status === 401) {
-            if (!retried && askConsoleToken()) {
-              return post(path, body, true);
-            }
-            showToast("控制台口令无效或缺失", true);
+            forgetToken();
+            requireToken();
+            showToast("控制台口令无效", true);
             return;
           }
           const payload = await response.json().catch(function () { return {}; });
@@ -575,12 +599,20 @@
         applyTheme(!document.documentElement.classList.contains("dark"));
       });
 
+      document.getElementById("token-input").addEventListener("click", function () {
+        if (!askConsoleToken()) return;
+        awaitingToken = false;
+        document.getElementById("token-input").hidden = true;
+        resumePolling();
+        refresh();
+      });
+
       let stored = null;
       try { stored = localStorage.getItem("astrneko-theme"); } catch (e) {}
       applyTheme(stored ? stored === "dark" : true);
 
       refresh();
-      setInterval(refresh, 2500);
+      resumePolling();
     })();
   </script>
 </body>
