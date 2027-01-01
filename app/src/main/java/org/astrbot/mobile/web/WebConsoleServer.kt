@@ -27,9 +27,9 @@ import org.astrbot.mobile.runtime.RuntimeState
  * loopback only, exactly like the OneBot bridge, so nothing is exposed to the
  * network.
  *
- * Loopback is still shared with every other app on the device, so the whole
- * `/api/*` surface requires the per-launch token that [WebConsoleStatus] hands
- * to the Compose console.
+ * Loopback is still shared with every other app on the device, so every
+ * API route requires the per-launch token that [WebConsoleStatus] hands to the
+ * Compose console.
  */
 class WebConsoleServer(private val context: Context) {
     private var engine: EmbeddedServer<*, *>? = null
