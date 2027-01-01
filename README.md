@@ -50,6 +50,32 @@ account at a time:
 - OneBot 11: `ws://127.0.0.1:6199/ws`
 - OneBot 12: `ws://127.0.0.1:6199/onebot/v12`
 
+## Server mode (remote AstrBot)
+
+The app can either run AstrBot from its bundled userspace or talk to a
+self-hosted [AstrBot](https://github.com/AstrBotDevs/AstrBot) instance:
+
+1. On the server enable the `aiocqhttp` platform adapter and let its reverse
+   WebSocket port (default `6198`) be reachable from the phone.
+2. In the app open the **AstrBot** panel and pick **服务器**, then fill in the
+   server address, the OneBot port, the dashboard port (default `6185`) and,
+   optionally, the adapter access token.
+3. **保存并连接** switches the run mode to server mode: the bundled rootfs is not
+   unpacked or started, and the app's OneBot 11 client connects to
+   `ws://<host>:<port>/ws` (the token is sent both as `access_token` and as a
+   `Bearer` header). **在浏览器打开 AstrBot 面板** launches the server dashboard.
+
+Only one side owns the QQ session at a time. Selecting **本地运行** stops the
+remote link and starts the bundled userspace again; selecting **服务器** stops
+the bundled userspace before the remote link is established. The server address,
+ports and token are persisted; the token is encrypted with an Android Keystore
+AES key, and no cleartext token is written to disk.
+
+Both ends live in one screen with the Nekolux-Reborn colour tokens
+(`client/src/styles.css`): the **AstrBot** panel covers the run location, server
+connection and status, and the **协议端** panel covers the OneBot dialect and QQ
+sign-in. Switching panels does not restart the foreground service.
+
 ## License
 
 The combined project is released under AGPL-3.0-only. Vendored components retain
