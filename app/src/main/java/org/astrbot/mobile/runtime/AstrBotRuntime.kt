@@ -114,6 +114,11 @@ class AstrBotRuntime(context: Context, private val scope: CoroutineScope) {
 
     private fun installBundledAssets() {
         val bundledRoot = "astrbot"
+        // Older builds copied this large archive into app-private storage before the
+        // installer streamed it directly from AssetManager. The cleanup runs before the
+        // asset listing check so stale duplicates are removed even when the bundled tree
+        // is missing or the listing fails.
+        ROOTFS_ARCHIVE_ASSET_NAMES.forEach { File(root, it).takeIf(File::isFile)?.delete() }
         val entries = appContext.assets.list(bundledRoot).orEmpty()
         if (entries.isEmpty()) return
         copyAssetTree(appContext.assets, bundledRoot, root)
@@ -163,6 +168,7 @@ class AstrBotRuntime(context: Context, private val scope: CoroutineScope) {
     private fun copyAssetTree(assets: AssetManager, assetPath: String, destination: File) {
         destination.mkdirs()
         for (name in assets.list(assetPath).orEmpty()) {
+            if (assetPath == "astrbot" && name in ROOTFS_ARCHIVE_ASSET_NAMES) continue
             val childAsset = "$assetPath/$name"
             val childFile = File(destination, name)
             val children = assets.list(childAsset).orEmpty()
@@ -181,5 +187,6 @@ class AstrBotRuntime(context: Context, private val scope: CoroutineScope) {
         const val RESTART_DELAY_MS = 2_000L
         const val LOCAL_PLATFORM_ID = "astrneko-local-qq"
         const val ASTRBOT_ONEBOT_PORT = 6198
+        val ROOTFS_ARCHIVE_ASSET_NAMES = setOf("rootfs-arm64.tar", "rootfs-arm64.tar.gz")
     }
 }
