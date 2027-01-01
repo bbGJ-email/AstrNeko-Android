@@ -14,6 +14,7 @@ import androidx.core.app.NotificationCompat
 import kotlinx.coroutines.launch
 import org.astrbot.mobile.MainActivity
 import org.astrbot.mobile.R
+import org.astrbot.mobile.protocol.AstrBotEndpoint
 import org.astrbot.mobile.protocol.BotRuntime
 import org.astrbot.mobile.protocol.AstrBotReverseWebSocketClient
 import org.astrbot.mobile.protocol.ProtocolBridgeServer
@@ -24,9 +25,12 @@ class RuntimeService : Service() {
     )
     private var protocolBridge: ProtocolBridgeServer? = null
     private var astrBotLink: AstrBotReverseWebSocketClient? = null
+    private var linkedEndpoint: AstrBotEndpoint? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private lateinit var qqSessionController: LocalQQSessionController
-    private lateinit var astrBotRuntime: AstrBotRuntime
+    private lateinit var serverSettings: ServerSettingsStore
+    /** Lazy so remote mode never starts unpacking the bundled rootfs. */
+    private var astrBotRuntime: AstrBotRuntime? = null
     private var loginJob: kotlinx.coroutines.Job? = null
 
     override fun onCreate() {
@@ -34,8 +38,14 @@ class RuntimeService : Service() {
         createNotificationChannel()
         startForeground(NOTIFICATION_ID, makeNotification("本地服务管理器已启动"))
         qqSessionController = LocalQQSessionController(this, serviceScope)
-        astrBotRuntime = AstrBotRuntime(this, serviceScope)
+        serverSettings = ServerSettingsStore(this)
+        RuntimeState.update {
+            it.copy(runMode = serverSettings.loadRunMode(), server = serverSettings.load())
+        }
     }
+
+    private fun localRuntime(): AstrBotRuntime =
+        astrBotRuntime ?: AstrBotRuntime(this, serviceScope).also { astrBotRuntime = it }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
@@ -52,15 +62,48 @@ class RuntimeService : Service() {
                 protocolBridge = null
                 astrBotLink?.stop()
                 astrBotLink = null
+                linkedEndpoint = null
                 loginJob?.cancel()
                 BotRuntime.current = null
-                astrBotRuntime.stop()
+                astrBotRuntime?.stop()
                 releaseWakeLock()
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf(startId)
                 return START_NOT_STICKY
             }
             ACTION_RECONFIGURE -> startProtocolBridge()
+            ACTION_SET_MODE -> {
+                val mode = if (intent.getStringExtra(EXTRA_MODE) == MODE_REMOTE) {
+                    RunMode.REMOTE
+                } else {
+                    RunMode.LOCAL
+                }
+                serverSettings.saveRunMode(mode)
+                RuntimeState.update { it.copy(runMode = mode) }
+                if (RuntimeState.snapshot.value.serviceRunning) startProtocolBridge()
+            }
+            ACTION_SAVE_SERVER -> {
+                val settings = ServerAddress.parse(
+                    intent.getStringExtra(EXTRA_HOST).orEmpty(),
+                    intent.getStringExtra(EXTRA_PORT).orEmpty(),
+                    intent.getStringExtra(EXTRA_DASHBOARD_PORT).orEmpty(),
+                    intent.getStringExtra(EXTRA_TOKEN).orEmpty(),
+                )
+                if (settings == null) {
+                    RuntimeState.update {
+                        it.copy(detail = "服务器地址无效，请填写主机名或 IP（可带端口）")
+                    }
+                } else {
+                    serverSettings.save(settings)
+                    serverSettings.saveRunMode(RunMode.REMOTE)
+                    RuntimeState.update { it.copy(server = settings, runMode = RunMode.REMOTE) }
+                    if (RuntimeState.snapshot.value.serviceRunning) {
+                        startProtocolBridge()
+                    } else {
+                        updateNotification("已保存 AstrBot 服务器配置")
+                    }
+                }
+            }
             ACTION_LOGIN -> {
                 startProtocolBridge()
                 val uin = intent.getLongExtra(EXTRA_UIN, 0L)
@@ -116,8 +159,9 @@ class RuntimeService : Service() {
         protocolBridge = null
         astrBotLink?.stop()
         astrBotLink = null
+        linkedEndpoint = null
         BotRuntime.current = null
-        astrBotRuntime.stop()
+        astrBotRuntime?.stop()
         releaseWakeLock()
         serviceScope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
         RuntimeState.update { it.copy(serviceRunning = false) }
@@ -130,39 +174,88 @@ class RuntimeService : Service() {
         // AstrBotRuntime.start() awaits the background payload installation, so the whole
         // bring-up runs in the service scope instead of the main thread.
         serviceScope.launch {
-            val version = RuntimeState.snapshot.value.protocolVersion
+            val snapshot = RuntimeState.snapshot.value
+            val version = snapshot.protocolVersion
+            val mode = snapshot.runMode
             try {
                 val bridge = protocolBridge ?: ProtocolBridgeServer().also { protocolBridge = it }
                 bridge.start(serviceScope, version)
                 acquireWakeLock()
-                val astrBotReady = astrBotRuntime.start()
-                if (astrBotReady) {
-                    val link = astrBotLink ?: AstrBotReverseWebSocketClient(bridge).also {
-                        astrBotLink = it
+
+                val endpoint = AstrBotEndpoint.of(mode, snapshot.server)
+                if (mode == RunMode.REMOTE && endpoint == null) {
+                    // Remote mode without an address must not fall back to the local payload.
+                    astrBotRuntime?.stop()
+                    astrBotRuntime = null
+                    astrBotLink?.stop()
+                    astrBotLink = null
+                    linkedEndpoint = null
+                    RuntimeState.update {
+                        it.copy(
+                            serviceRunning = true,
+                            astrBot = ComponentState.FAILED,
+                            qqProtocol = if (BotRuntime.current?.isLoggedIn == true) ComponentState.READY else ComponentState.DEGRADED,
+                            detail = "服务器模式需要先填写 AstrBot 服务器地址并保存",
+                        )
                     }
-                    link.start(serviceScope)
+                    updateNotification("请先配置 AstrBot 服务器")
+                    return@launch
+                }
+
+                val astrBotReady = if (mode == RunMode.REMOTE) {
+                    // Only one AstrBot may drive the QQ session: stop the bundled payload.
+                    astrBotRuntime?.stop()
+                    astrBotRuntime = null
+                    true
+                } else {
+                    localRuntime().start()
+                }
+
+                if (astrBotReady && endpoint != null) {
+                    if (astrBotLink == null || linkedEndpoint != endpoint) {
+                        astrBotLink?.stop()
+                        astrBotLink = null
+                        linkedEndpoint = endpoint
+                        val link = AstrBotReverseWebSocketClient(bridge) {
+                            AstrBotEndpoint.of(
+                                RuntimeState.snapshot.value.runMode,
+                                RuntimeState.snapshot.value.server,
+                            ) ?: AstrBotEndpoint.local
+                        }
+                        astrBotLink = link
+                        link.start(serviceScope)
+                    }
                 } else {
                     astrBotLink?.stop()
                     astrBotLink = null
+                    linkedEndpoint = null
                 }
-                val endpoint = if (version == ProtocolVersion.ONEBOT_11) {
-                    "ws://127.0.0.1:6199/ws"
-                } else {
-                    "ws://127.0.0.1:6199/onebot/v12"
-                }
+
+                val endpointPath = endpointFor(version)
                 RuntimeState.update {
                     it.copy(
                         serviceRunning = true,
-                        astrBot = if (astrBotReady) ComponentState.READY else ComponentState.DEGRADED,
+                        astrBot = when {
+                            !astrBotReady -> ComponentState.DEGRADED
+                            // 远程链路可能已先连上，别用 STARTING 覆盖它的 READY。
+                            mode == RunMode.REMOTE ->
+                                if (it.astrBot == ComponentState.READY) ComponentState.READY else ComponentState.STARTING
+                            else -> ComponentState.READY
+                        },
                         qqProtocol = if (BotRuntime.current?.isLoggedIn == true) ComponentState.READY else ComponentState.DEGRADED,
-                        detail = if (astrBotReady) {
-                            "AstrBot 与 OneBot 端点已启动 $endpoint；等待本地 QQ 会话登录"
-                        } else {
-                            "OneBot 端点已监听 $endpoint；AstrBot userspace 尚未安装，等待本地 QQ 会话登录"
+                        detail = when {
+                            !astrBotReady ->
+                                "OneBot 端点已监听 $endpointPath；AstrBot userspace 尚未安装，等待本地 QQ 会话登录"
+                            mode == RunMode.REMOTE ->
+                                "OneBot 端点已监听 $endpointPath；正在连接 AstrBot 服务器 ${endpoint?.url?.substringBefore('?')}"
+                            else ->
+                                "AstrBot 与 OneBot 端点已启动 $endpointPath；等待本地 QQ 会话登录"
                         },
                     )
                 }
-                updateNotification("OneBot 端点已启动，等待 QQ 登录")
+                updateNotification(
+                    if (mode == RunMode.REMOTE) "正在连接 AstrBot 服务器" else "OneBot 端点已启动，等待 QQ 登录",
+                )
             } catch (error: Throwable) {
                 if (error is kotlinx.coroutines.CancellationException) throw error
                 RuntimeState.update {
@@ -239,8 +332,16 @@ class RuntimeService : Service() {
         const val ACTION_STOP = "org.astrbot.mobile.action.STOP"
         const val ACTION_RECONFIGURE = "org.astrbot.mobile.action.RECONFIGURE"
         const val ACTION_LOGIN = "org.astrbot.mobile.action.LOGIN"
+        const val ACTION_SET_MODE = "org.astrbot.mobile.action.SET_MODE"
+        const val ACTION_SAVE_SERVER = "org.astrbot.mobile.action.SAVE_SERVER"
         private const val EXTRA_UIN = "qq_uin"
         private const val EXTRA_PASSWORD = "qq_password"
+        private const val EXTRA_MODE = "run_mode"
+        private const val EXTRA_HOST = "server_host"
+        private const val EXTRA_PORT = "server_port"
+        private const val EXTRA_DASHBOARD_PORT = "server_dashboard_port"
+        private const val EXTRA_TOKEN = "server_token"
+        private const val MODE_REMOTE = "remote"
 
         private fun endpointFor(version: ProtocolVersion): String =
             if (version == ProtocolVersion.ONEBOT_11) "ws://127.0.0.1:6199/ws"
@@ -278,6 +379,26 @@ class RuntimeService : Service() {
                     context.startService(intent)
                 }
             }
+        }
+
+        fun selectRunMode(context: Context, mode: RunMode) {
+            RuntimeState.update { it.copy(runMode = mode) }
+            val intent = Intent(context, RuntimeService::class.java)
+                .setAction(ACTION_SET_MODE)
+                .putExtra(EXTRA_MODE, if (mode == RunMode.REMOTE) MODE_REMOTE else "local")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(intent)
+            else context.startService(intent)
+        }
+
+        fun saveServer(context: Context, settings: ServerSettings) {
+            val intent = Intent(context, RuntimeService::class.java)
+                .setAction(ACTION_SAVE_SERVER)
+                .putExtra(EXTRA_HOST, settings.host)
+                .putExtra(EXTRA_PORT, settings.port.toString())
+                .putExtra(EXTRA_DASHBOARD_PORT, settings.dashboardPort.toString())
+                .putExtra(EXTRA_TOKEN, settings.token)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(intent)
+            else context.startService(intent)
         }
     }
 }
