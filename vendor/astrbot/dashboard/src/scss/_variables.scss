@@ -17,15 +17,16 @@ $code-text-color: #111827 !default;
   --astrbot-font-cjk-sans: #{$cjk-sans-fallback};
   --astrbot-font-cjk-mono: #{$cjk-mono-fallback};
   --astrbot-code-color: #{$code-text-color};
-  --astrbot-radius-control: 12px;
-  --astrbot-radius-navigation: 12px;
-  --astrbot-radius-menu: 16px;
-  --astrbot-radius-card: 20px;
-  --astrbot-radius-dialog: 28px;
+  /* Nekolux console scale: 12px cards, 8px controls, compact menu radius. */
+  --astrbot-radius-control: 8px;
+  --astrbot-radius-navigation: 8px;
+  --astrbot-radius-menu: 12px;
+  --astrbot-radius-card: 12px;
+  --astrbot-radius-dialog: 16px;
   --astrbot-radius-pill: 9999px;
 }
 
-$body-font-family: 'Outfit', 'Noto Sans', $cjk-sans-fallback, sans-serif !default;
+$body-font-family: system-ui, -apple-system, 'Segoe UI', $cjk-sans-fallback, sans-serif !default;
 $heading-font-family: $body-font-family !default;
 $btn-font-weight: 400 !default;
 $btn-letter-spacing: 0 !default;

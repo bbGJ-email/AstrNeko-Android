@@ -8,6 +8,7 @@
     <application
         android:name=".AstrNekoApp"
         android:allowBackup="false"
+        android:usesCleartextTraffic="true"
         android:label="AstrBot Mobile"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">

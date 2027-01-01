@@ -10,7 +10,7 @@ from pathlib import Path
 
 from astrbot.core.utils.astrbot_path import get_astrbot_data_path
 from astrbot.core.utils.auth_password import (
-    generate_dashboard_password,
+    DEFAULT_BOOTSTRAP_PASSWORD,
     hash_dashboard_password,
     hash_md5_dashboard_password,
     validate_dashboard_password,
@@ -134,6 +134,8 @@ class AstrBotConfig(dict):
 
     def _reset_generated_dashboard_password(self, conf: dict) -> None:
         generated_password = self._resolve_initial_dashboard_password()
+        # Bootstrap-only credential: always paired with a forced rotation.
+        conf["dashboard"]["username"] = "123456"
         conf["dashboard"]["pbkdf2_password"] = hash_dashboard_password(
             generated_password
         )
@@ -160,7 +162,9 @@ class AstrBotConfig(dict):
     def _resolve_initial_dashboard_password() -> str:
         env_password = os.environ.get(DASHBOARD_INITIAL_PASSWORD_ENV)
         if env_password is None:
-            return generate_dashboard_password()
+            return DEFAULT_BOOTSTRAP_PASSWORD
+        if env_password == DEFAULT_BOOTSTRAP_PASSWORD:
+            return env_password
         validate_dashboard_password(env_password)
         return env_password
 

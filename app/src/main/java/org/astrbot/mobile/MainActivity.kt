@@ -3,6 +3,7 @@ package org.astrbot.mobile
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -10,22 +11,9 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.Surface
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
 import org.astrbot.mobile.runtime.RuntimeService
-import org.astrbot.mobile.runtime.RuntimeState
-import org.astrbot.mobile.runtime.ServerAddress
-import org.astrbot.mobile.ui.AstrNekoTheme
-import org.astrbot.mobile.ui.HomeScreen
-import org.astrbot.mobile.web.WebConsoleStatus
+import org.astrbot.mobile.ui.NekoluxConsoleApp
 
 class MainActivity : ComponentActivity() {
     private val notificationPermission = registerForActivityResult(
@@ -35,28 +23,17 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         requestNotificationPermissionIfNeeded()
+        val initialDarkTheme = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
         setContent {
-            val systemDark = isSystemInDarkTheme()
-            var darkTheme by rememberSaveable { mutableStateOf(systemDark) }
-            val console by WebConsoleStatus.state.collectAsState()
-            AstrNekoTheme(darkTheme = darkTheme) {
-                Surface(modifier = Modifier.fillMaxSize()) {
-                    HomeScreen(
-                        darkTheme = darkTheme,
-                        onToggleTheme = { darkTheme = !darkTheme },
-                        onStart = { RuntimeService.start(this) },
-                        onStop = { RuntimeService.stop(this) },
-                        onPanelSelect = { panel -> RuntimeState.update { it.copy(selectedPanel = panel) } },
-                        onRunModeSelect = { mode -> RuntimeService.selectRunMode(this, mode) },
-                        onSaveServer = { settings -> RuntimeService.saveServer(this, settings) },
-                        onOpenDashboard = { settings -> openUrl(ServerAddress.dashboardUrl(settings)) },
-                        onOpenConsole = { url -> openUrl(url) },
-                        console = console,
-                        onProtocolSelect = { version -> RuntimeService.selectProtocol(this, version) },
-                        onLogin = { uin, password -> RuntimeService.login(this, uin, password) },
-                    )
-                }
-            }
+            NekoluxConsoleApp(
+                initialDarkTheme = initialDarkTheme,
+                onStart = { RuntimeService.start(this) },
+                onStop = { RuntimeService.stop(this) },
+                onProtocolSelect = { version -> RuntimeService.selectProtocol(this, version) },
+                onLogin = { uin, password -> RuntimeService.login(this, uin, password) },
+                onOpenConsole = { url -> openUrl(url) },
+            )
         }
     }
 

@@ -15,16 +15,15 @@ import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
 import org.astrbot.mobile.runtime.ProtocolVersion
-import org.astrbot.mobile.runtime.RunMode
 import org.astrbot.mobile.runtime.RuntimeService
 import org.astrbot.mobile.runtime.RuntimeState
-import org.astrbot.mobile.runtime.ServerAddress
 
 /**
  * Bundled HTTP console for the app.
  *
  * The page is the phone-side equivalent of the Nekolux-Reborn web client: one
- * URL serves a dashboard with an AstrBot end and a protocol end. It binds to
+ * URL serves a dashboard with an AstrBot end and a protocol end. The phone owns
+ * both ends, so the page only drives the local foreground service. It binds to
  * loopback only, exactly like the OneBot bridge, so nothing is exposed to the
  * network.
  */
@@ -73,43 +72,6 @@ class WebConsoleServer(private val context: Context) {
                     "start" -> handle(call) { RuntimeService.start(context) }
                     "stop" -> handle(call) { RuntimeService.stop(context) }
                     else -> call.respondJson(WebConsoleJson.error("未知操作"), HttpStatusCode.BadRequest)
-                }
-            }
-            post("/api/mode") {
-                val body = call.body()
-                val mode = when (body["mode"]) {
-                    "remote" -> RunMode.REMOTE
-                    "local" -> RunMode.LOCAL
-                    else -> null
-                }
-                if (mode == null) {
-                    call.respondJson(WebConsoleJson.error("运行模式无效"), HttpStatusCode.BadRequest)
-                } else {
-                    handle(call) { RuntimeService.selectRunMode(context, mode) }
-                }
-            }
-            post("/api/server") {
-                val body = call.body()
-                // 页面拿不到已保存的令牌，留空表示沿用当前令牌而不是清空。
-                val rawToken = body["token"].orEmpty()
-                val token = if (rawToken.isBlank()) {
-                    RuntimeState.snapshot.value.server.token
-                } else {
-                    rawToken
-                }
-                val settings = ServerAddress.parse(
-                    body["host"].orEmpty(),
-                    body["port"].orEmpty(),
-                    body["dashboardPort"].orEmpty(),
-                    token,
-                )
-                if (settings == null) {
-                    call.respondJson(
-                        WebConsoleJson.error("服务器地址无效，请填写主机名或 IP"),
-                        HttpStatusCode.BadRequest,
-                    )
-                } else {
-                    handle(call) { RuntimeService.saveServer(context, settings) }
                 }
             }
             post("/api/protocol") {

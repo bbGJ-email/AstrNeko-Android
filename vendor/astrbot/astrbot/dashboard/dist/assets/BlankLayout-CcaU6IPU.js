@@ -1,0 +1,1 @@
+import{d as e,I as a,w as t,c3 as o,e as s,f as n,c4 as r,B as c}from"./index-wPg_tR5O.js";const l=e({__name:"BlankLayout",setup(p){return(u,_)=>(c(),a(o,null,{default:t(()=>[s(n(r))]),_:1}))}});export{l as default};

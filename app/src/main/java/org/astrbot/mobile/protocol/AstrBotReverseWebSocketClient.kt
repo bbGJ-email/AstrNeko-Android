@@ -27,12 +27,11 @@ import org.ntqqrev.acidify.event.MessageReceiveEvent
 
 /**
  * Connects the local QQ client to AstrBot's built-in OneBot 11 reverse-WS
- * server. The target is resolved through [endpoint], so the same link serves the
- * bundled userspace (loopback) and a self-hosted AstrBot server.
+ * server. The public endpoint can independently expose the selected OneBot
+ * dialect; AstrBot itself currently consumes the stable OneBot 11 adapter.
  */
 class AstrBotReverseWebSocketClient(
     private val bridge: ProtocolBridgeServer,
-    private val endpoint: () -> AstrBotEndpoint,
 ) {
     private val httpClient = HttpClient(CIO) {
         install(WebSockets)
@@ -60,20 +59,16 @@ class AstrBotReverseWebSocketClient(
     private suspend fun connectUntilDisconnected(bot: AbstractBot) {
         var retryDelayMs = INITIAL_RETRY_MS
         while (currentCoroutineContext().isActive && BotRuntime.current === bot && bot.isLoggedIn) {
-            val target = endpoint()
             try {
                 httpClient.webSocket(
-                    urlString = target.url,
+                    urlString = ENDPOINT,
                     request = {
                         headers.append("X-Self-ID", bot.uin.toString())
                         headers.append("X-Client-Role", "Universal")
-                        if (target.token.isNotBlank()) {
-                            headers.append("Authorization", "Bearer ${target.token}")
-                        }
                     },
                 ) {
                     retryDelayMs = INITIAL_RETRY_MS
-                    setLinkStatus(connected = true, detail = "AstrBot 已连接本地 QQ 会话（${target.describe()}）")
+                    setLinkStatus(connected = true, detail = "AstrBot 已连接本地 QQ 会话")
                     val sendMutex = Mutex()
                     val eventJob = launch {
                         bot.eventFlow.collect { event ->
@@ -105,7 +100,7 @@ class AstrBotReverseWebSocketClient(
                 Log.w(TAG, "AstrBot reverse WebSocket disconnected: ${error.message}")
                 setLinkStatus(
                     connected = false,
-                    detail = "无法连接 AstrBot（${target.describe()}），正在重试",
+                    detail = "AstrBot 的 QQ WebSocket 尚未连接，正在重试",
                 )
             }
             if (currentCoroutineContext().isActive && BotRuntime.current === bot && bot.isLoggedIn) {
@@ -128,11 +123,9 @@ class AstrBotReverseWebSocketClient(
         }
     }
 
-    private fun AstrBotEndpoint.describe(): String =
-        if (token.isBlank()) url else url.substringBefore('?')
-
     private companion object {
         const val TAG = "AstrBotOneBotLink"
+        const val ENDPOINT = "ws://127.0.0.1:6198/ws"
         const val INITIAL_RETRY_MS = 1_000L
         const val MAX_RETRY_MS = 30_000L
     }

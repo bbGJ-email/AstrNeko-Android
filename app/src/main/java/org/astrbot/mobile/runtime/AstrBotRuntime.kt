@@ -164,7 +164,11 @@ class AstrBotRuntime(context: Context, private val scope: CoroutineScope) {
                 JSONObject()
                     .put("enable", true)
                     .put("host", "127.0.0.1")
-                    .put("port", 6185),
+                    .put("port", 6185)
+                    // The bundled AstrBot initializes 123456/123456 with a
+                    // pending rotation flag when these fields are left empty.
+                    .put("password", "")
+                    .put("pbkdf2_password", ""),
             )
         }
         configFile.writeText(config.toString(2))

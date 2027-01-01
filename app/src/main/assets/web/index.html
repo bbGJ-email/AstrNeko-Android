@@ -280,7 +280,7 @@
       <div class="logo">N</div>
       <div class="titles">
         <h1>AstrNeko</h1>
-        <p>AstrBot 控制台 · QQ 协议端</p>
+        <p>手机内置 AstrBot · QQ 协议端</p>
       </div>
       <button class="icon-button" id="theme-toggle" type="button">浅色</button>
     </header>
@@ -316,52 +316,21 @@
 
     <section id="panel-astrbot">
       <div class="card">
-        <h2>运行位置</h2>
-        <p class="hint">本地运行使用 APK 内置 AstrBot；服务器模式把 AstrBot 放在你自己的服务器上，手机只负责 QQ 协议端。</p>
-        <div class="segmented">
-          <button class="option" type="button" data-mode="local" aria-pressed="false">
-            <strong>本地运行</strong>
-            <span>APK 内置 AstrBot</span>
-          </button>
-          <button class="option" type="button" data-mode="remote" aria-pressed="false">
-            <strong>服务器</strong>
-            <span>连接远程 AstrBot</span>
-          </button>
-        </div>
-      </div>
-
-      <div class="card" id="server-card">
-        <h2>AstrBot 服务器</h2>
-        <p class="hint">在服务器上开启 aiocqhttp 适配器，并允许手机访问其反向 WebSocket 端口。</p>
-        <div class="fields">
-          <label class="field">服务器地址
-            <input id="server-host" type="text" inputmode="url" placeholder="1.2.3.4 或 bot.example.com" autocomplete="off" />
-          </label>
-          <div class="grid-2">
-            <label class="field">OneBot 端口
-              <input id="server-port" type="text" inputmode="numeric" placeholder="6198" autocomplete="off" />
-            </label>
-            <label class="field">面板端口
-              <input id="server-dashboard-port" type="text" inputmode="numeric" placeholder="6185" autocomplete="off" />
-            </label>
-          </div>
-          <label class="field">访问令牌（留空则保留已保存令牌）
-            <input id="server-token" type="password" placeholder="aiocqhttp access token" autocomplete="off" />
-          </label>
-        </div>
-        <div class="actions">
-          <button class="primary" id="server-save" type="button">保存并连接</button>
-          <button class="ghost" id="server-open" type="button">打开服务器面板</button>
-        </div>
-        <code id="server-endpoint"></code>
-      </div>
-
-      <div class="card">
-        <h2>后台值守</h2>
-        <p class="hint">值守服务会保持 OneBot 端点与 QQ 会话；停止后网页仍可查看状态但无法收发消息。</p>
+        <h2>AstrBot 运行时</h2>
+        <p class="hint">AstrBot 由手机内置的 userspace 直接运行，负责模型、插件与消息处理；本页仅观察与启停，不需要填写任何服务器地址。</p>
+        <code id="astrbot-endpoint"></code>
         <div class="actions">
           <button class="primary" id="service-start" type="button">启动值守</button>
           <button class="ghost" id="service-stop" type="button">停止服务</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>AstrBot 网页</h2>
+        <p class="hint">AstrBot 自带的管理面板同样跑在手机上，可在本机浏览器打开；首次登录使用初始账户，随后会要求改密。</p>
+        <code id="astrbot-web"></code>
+        <div class="actions">
+          <button class="primary" id="astrbot-open" type="button">打开 AstrBot 网页</button>
         </div>
       </div>
     </section>
@@ -406,8 +375,8 @@
     </div>
 
     <footer>
-      控制台仅监听手机回环地址 127.0.0.1:6200 · 关闭 App 进程后页面不可用<br />
-      端口与令牌与 Nekolux-Reborn 一致的深/浅色主题
+      手机即服务器：AstrBot 与协议端都在本机运行，控制台仅监听回环地址 127.0.0.1:6200<br />
+      关闭 App 进程后页面不可用 · 深/浅色主题沿用 Nekolux-Reborn 设计令牌
     </footer>
   </div>
 
@@ -422,14 +391,9 @@
         degraded: "部分可用",
         failed: "失败",
       };
-      const ENDPOINTS = {
-        onebot11: "ws://127.0.0.1:6199/ws",
-        onebot12: "ws://127.0.0.1:6199/onebot/v12",
-      };
 
       const toast = document.getElementById("toast");
       let toastTimer = null;
-      let currentTab = "astrbot";
       let latest = null;
 
       function showToast(message, bad) {
@@ -456,7 +420,6 @@
       }
 
       function switchTab(tab) {
-        currentTab = tab;
         document.querySelectorAll(".tab").forEach(function (button) {
           button.setAttribute("aria-selected", String(button.dataset.panel === tab));
         });
@@ -481,30 +444,11 @@
         setValue("value-protocol", LABELS[state.qqProtocol] || state.qqProtocol);
         setValue("detail-text", state.detail || "--");
 
-        setPressed(".option[data-mode]", state.runMode, "data-mode");
         setPressed(".option[data-version]", state.protocolVersion, "data-version");
 
-        const server = state.server || {};
-        if (document.activeElement !== document.getElementById("server-host")) {
-          document.getElementById("server-host").value = server.host || "";
-        }
-        if (document.activeElement !== document.getElementById("server-port")) {
-          document.getElementById("server-port").value = server.port || "";
-        }
-        if (document.activeElement !== document.getElementById("server-dashboard-port")) {
-          document.getElementById("server-dashboard-port").value = server.dashboardPort || "";
-        }
-        document.getElementById("server-token").placeholder = server.hasToken
-          ? "已保存令牌，留空则保留"
-          : "aiocqhttp access token";
-
-        const endpoint = document.getElementById("server-endpoint");
-        endpoint.textContent = server.configured ? "反向 WebSocket：" + server.oneBotUrl : "尚未配置服务器";
-        document.getElementById("server-open").disabled = !server.configured;
-        document.getElementById("server-card").hidden = state.runMode !== "remote";
-
-        document.getElementById("protocol-endpoint").textContent =
-          "当前端点：" + (ENDPOINTS[state.protocolVersion] || "--");
+        setValue("astrbot-web", "面板地址：" + (state.astrBotUrl || "--"));
+        setValue("astrbot-endpoint", "反向 WebSocket：ws://127.0.0.1:6198/ws");
+        setValue("protocol-endpoint", "当前端点：" + (state.oneBotEndpoint || "--"));
       }
 
       async function refresh() {
@@ -540,35 +484,10 @@
         button.addEventListener("click", function () { switchTab(button.dataset.panel); });
       });
 
-      document.querySelectorAll(".option[data-mode]").forEach(function (button) {
-        button.addEventListener("click", function () {
-          post("/api/mode", { mode: button.dataset.mode });
-        });
-      });
-
       document.querySelectorAll(".option[data-version]").forEach(function (button) {
         button.addEventListener("click", function () {
           post("/api/protocol", { version: button.dataset.version });
         });
-      });
-
-      document.getElementById("server-save").addEventListener("click", function () {
-        post("/api/server", {
-          host: document.getElementById("server-host").value,
-          port: document.getElementById("server-port").value,
-          dashboardPort: document.getElementById("server-dashboard-port").value,
-          token: document.getElementById("server-token").value,
-        });
-        document.getElementById("server-token").value = "";
-      });
-
-      document.getElementById("server-open").addEventListener("click", function () {
-        const server = (latest && latest.server) || {};
-        if (server.dashboardUrl) {
-          window.open(server.dashboardUrl, "_blank", "noopener");
-        } else {
-          showToast("请先保存服务器地址", true);
-        }
       });
 
       document.getElementById("service-start").addEventListener("click", function () {
@@ -577,6 +496,15 @@
 
       document.getElementById("service-stop").addEventListener("click", function () {
         post("/api/service", { action: "stop" });
+      });
+
+      document.getElementById("astrbot-open").addEventListener("click", function () {
+        const url = (latest && latest.astrBotUrl) || "";
+        if (url) {
+          window.open(url, "_blank", "noopener");
+        } else {
+          showToast("AstrBot 面板地址不可用", true);
+        }
       });
 
       document.getElementById("login-submit").addEventListener("click", function () {

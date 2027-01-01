@@ -50,52 +50,27 @@ account at a time:
 - OneBot 11: `ws://127.0.0.1:6199/ws`
 - OneBot 12: `ws://127.0.0.1:6199/onebot/v12`
 
-## Server mode (remote AstrBot)
+## Mobile web console
 
-The app can either run AstrBot from its bundled userspace or talk to a
-self-hosted [AstrBot](https://github.com/AstrBotDevs/AstrBot) instance:
+The phone is the only host: the bundled AstrBot userspace and the QQ protocol
+bridge run in the same app process, so no external server has to be configured.
+The same dual-end dashboard is also served as a web page so the phone browser can
+drive the app through a URL instead of the Compose screen:
 
-1. On the server enable the `aiocqhttp` platform adapter and let its reverse
-   WebSocket port (default `6198`) be reachable from the phone.
-2. In the app open the **AstrBot** panel and pick **服务器**, then fill in the
-   server address, the OneBot port, the dashboard port (default `6185`) and,
-   optionally, the adapter access token.
-3. **保存并连接** switches the run mode to server mode: the bundled rootfs is not
-   unpacked or started, and the app's OneBot 11 client connects to
-   `ws://<host>:<port>/ws` (the token is sent both as `access_token` and as a
-   `Bearer` header). **在浏览器打开 AstrBot 面板** launches the server dashboard.
-
-Only one side owns the QQ session at a time. Selecting **本地运行** stops the
-remote link and starts the bundled userspace again; selecting **服务器** stops
-the bundled userspace before the remote link is established. The server address,
-ports and token are persisted; the token is encrypted with an Android Keystore
-AES key, and no cleartext token is written to disk.
-
-Both ends live in one screen with the Nekolux-Reborn colour tokens
-(`client/src/styles.css`): the **AstrBot** panel covers the run location, server
-connection and status, and the **协议端** panel covers the OneBot dialect and QQ
-sign-in. Switching panels does not restart the foreground service.
-
-## Web console
-
-The same dual-end dashboard is also served as a web page, so the phone browser
-can drive the app through a URL instead of the Compose screen:
-
-- URL: `http://127.0.0.1:6200` (the home screen shows it and can open it in the
-  system browser).
+- URL: `http://127.0.0.1:6200`. The AstrBot tab of the in-app console shows the
+  address and can open it in the system browser.
 - The page is bundled in `app/src/main/assets/web/index.html` and served by
   `WebConsoleServer`, which is started from `AstrNekoApp` and binds to
   `127.0.0.1` only — it is never reachable from the LAN.
-- Tabs switch between **AstrBot** and **协议端**; the AstrBot tab carries the
-  local/remote run-mode switch, the server address form and the service
-  start/stop buttons, and the protocol tab carries the OneBot 11/12 selector and
-  QQ sign-in.
+- Tabs switch between **AstrBot** and **协议端**. The AstrBot tab carries the
+  runtime status, the start/stop buttons and a shortcut to the AstrBot dashboard
+  (`http://127.0.0.1:6185`); the protocol tab carries the OneBot 11/12 selector
+  and QQ sign-in.
 - JSON API used by the page: `GET /api/state`, `POST /api/service`,
-  `POST /api/mode`, `POST /api/server`, `POST /api/protocol`, `POST /api/login`.
-  `GET /api/state` masks the access token (it only reports `hasToken`), and an
-  empty `token` field keeps the stored token instead of clearing it.
-- The page follows the Nekolux-Reborn palette (light and dark, `--primary`
-  `oklch(57% 0.14 300)`), polls `/api/state` every 2.5 s and needs no build step.
+  `POST /api/protocol`, `POST /api/login`. `GET /api/state` only describes local
+  runtime state and never returns credentials.
+- The page follows the Nekolux-Reborn palette (light and dark), polls
+  `/api/state` every 2.5 s and needs no build step.
 - Because the console lives in the app process, it is reachable while the app
   process is alive (start the 值守 service to keep it alive in background). QQ
   captcha/SMS prompts still have to be answered in the Compose dialog.
@@ -104,3 +79,28 @@ can drive the app through a URL instead of the Compose screen:
 
 The combined project is released under AGPL-3.0-only. Vendored components retain
 their upstream license files and attribution in `NOTICE.md`.
+
+
+## App console, credentials and dashboard
+
+The Android shell uses a Nekolux-Reborn inspired console (light/dark Material 3
+theme with the same purple accent, neutral surfaces, rounded cards and sidebar
+layout as the Nekolux web console). Tabs: Overview, AstrBot, 协议端.
+
+### Initial credentials
+
+| Surface | Username | Initial password | Bootstrap behavior |
+| --- | --- | --- | --- |
+| In-app console & protocol panel | `123456` | `123456` | Sign-in gate; after the first successful sign-in a persistent modal forces a new username and strong password before anything else can be used. |
+| AstrBot dashboard (embedded WebView, `http://127.0.0.1:6185`) | `123456` | `123456` | First login redirects into the normal console shell and opens the "请修改初始账户" modal; both fields are required and weak/bootstrap values are rejected. |
+
+- The app credential is stored keystore-sealed (AES-GCM, PBKDF2-SHA256 hash) in
+  `ConsoleCredentialStore`; no plaintext password is persisted.
+- The vendored AstrBot generates the `123456` bootstrap credential with
+  `password_change_required = true` and `username = "123456"` on first launch.
+  `AstrBotRuntime` seeds `data/cmd_config.json` with empty dashboard hashes so
+  that bootstrap runs on the first start.
+- After rotation the password must be at least 8 characters with upper/lower
+  case and a digit; the new username must be at least 3 characters and cannot
+  stay `123456`. Changes survive restarts and are never reset automatically.
+- The AstrBot dashboard WebView only navigates to loopback hosts.

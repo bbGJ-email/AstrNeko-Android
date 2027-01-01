@@ -256,7 +256,7 @@ DEFAULT_CONFIG = {
     "no_proxy": ["localhost", "127.0.0.1", "::1", "10.*", "192.168.*"],
     "dashboard": {
         "enable": True,
-        "username": "astrbot",
+        "username": "123456",
         "password": "",
         "pbkdf2_password": "",
         "password_storage_upgraded": False,

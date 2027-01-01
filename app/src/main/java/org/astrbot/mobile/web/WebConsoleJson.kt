@@ -5,49 +5,37 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
-import kotlinx.serialization.json.putJsonObject
 import org.astrbot.mobile.runtime.ComponentState
 import org.astrbot.mobile.runtime.ProtocolVersion
-import org.astrbot.mobile.runtime.RunMode
 import org.astrbot.mobile.runtime.RuntimeSnapshot
-import org.astrbot.mobile.runtime.ServerAddress
 
 /**
  * JSON contract between the bundled web console and the foreground service.
  *
- * The payload never contains the server access token: the page only learns whether
- * one is stored, and the token stays inside the app process.
+ * Both halves live on the phone, so the payload only describes local runtime
+ * state: no remote address, and never a credential.
  */
 object WebConsoleJson {
+    const val ASTRBOT_URL = "http://127.0.0.1:6185"
+
     fun state(snapshot: RuntimeSnapshot): String = buildJsonObject {
         put("serviceRunning", snapshot.serviceRunning)
         put("astrBot", snapshot.astrBot.wireName())
         put("qqProtocol", snapshot.qqProtocol.wireName())
         put("detail", snapshot.detail)
-        put("runMode", if (snapshot.runMode == RunMode.REMOTE) "remote" else "local")
         put(
             "protocolVersion",
             if (snapshot.protocolVersion == ProtocolVersion.ONEBOT_12) "onebot12" else "onebot11",
         )
-        putJsonObject("server") {
-            put("configured", snapshot.server.isConfigured)
-            put("host", snapshot.server.host)
-            put("port", snapshot.server.port)
-            put("dashboardPort", snapshot.server.dashboardPort)
-            put("hasToken", snapshot.server.token.isNotBlank())
-            put(
-                "dashboardUrl",
-                if (snapshot.server.isConfigured) ServerAddress.dashboardUrl(snapshot.server) else "",
-            )
-            put(
-                "oneBotUrl",
-                if (snapshot.server.isConfigured) {
-                    "ws://${snapshot.server.host}:${snapshot.server.port}/ws"
-                } else {
-                    ""
-                },
-            )
-        }
+        put("astrBotUrl", ASTRBOT_URL)
+        put(
+            "oneBotEndpoint",
+            if (snapshot.protocolVersion == ProtocolVersion.ONEBOT_12) {
+                "ws://127.0.0.1:6199/onebot/v12"
+            } else {
+                "ws://127.0.0.1:6199/ws"
+            },
+        )
     }.toString()
 
     fun ok(): String = buildJsonObject { put("ok", true) }.toString()

@@ -2,6 +2,7 @@
   <RouterView></RouterView>
   <WaitingForRestart ref="globalWaitingRef" />
   <UpgradeRecoveryDialog />
+  <CredentialChangeDialog />
 
   <!-- 全局唯一 snackbar -->
   <!-- Keyed by toast: a snackbar that stays open for the next queued toast never restarts its timer. -->
@@ -28,6 +29,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useToastStore } from '@/stores/toast'
 import WaitingForRestart from '@/components/shared/WaitingForRestart.vue'
 import UpgradeRecoveryDialog from '@/components/shared/UpgradeRecoveryDialog.vue'
+import CredentialChangeDialog from '@/components/shared/CredentialChangeDialog.vue'
 
 const toastStore = useToastStore()
 const globalWaitingRef = ref(null)

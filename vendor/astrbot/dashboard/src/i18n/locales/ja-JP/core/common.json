@@ -188,5 +188,26 @@
       "title": "初回のお知らせはありません",
       "subtitle": "FIRST_NOTICE.md が見つからないか、ファイルが空です。"
     }
+  },
+  "credentialChange": {
+    "title": "初期アカウントを変更してください",
+    "subtitle": "初回ログイン時はユーザー名とパスワードの両方を変更する必要があります。変更後すぐに有効になり、次回から新しいアカウントでログインしてください。",
+    "notice": "初期ユーザー名・パスワードはいずれも 123456 で、初回ログイン時のみ有効です。続行するには新しいユーザー名と強力なパスワードを設定してください。",
+    "currentPassword": "現在のパスワード",
+    "newUsername": "新しいユーザー名",
+    "newPassword": "新しいパスワード",
+    "confirmPassword": "新しいパスワード（確認）",
+    "passwordHint": "8 文字以上で、大文字・小文字・数字を含めてください",
+    "submit": "保存して続行",
+    "success": "アカウントとパスワードを更新しました。ログイン画面に戻ります…",
+    "errors": {
+      "currentPasswordRequired": "現在のパスワードを入力してください",
+      "usernameMinLength": "新しいユーザー名は 3 文字以上にしてください",
+      "usernameNotInitial": "新しいユーザー名に 123456 は使用できません",
+      "passwordNotStrong": "新しいパスワードは 8 文字以上で大文字・小文字・数字を含めてください",
+      "passwordMismatch": "パスワードが一致しません",
+      "passwordNotInitial": "新しいパスワードに初期パスワードまたは現在のパスワードは使用できません",
+      "updateFailed": "更新に失敗しました。もう一度お試しください"
+    }
   }
 }
