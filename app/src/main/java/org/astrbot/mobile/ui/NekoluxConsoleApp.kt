@@ -42,6 +42,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -57,6 +58,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -69,6 +72,7 @@ import org.astrbot.mobile.runtime.ComponentState
 import org.astrbot.mobile.runtime.ConsoleAccountRules
 import org.astrbot.mobile.runtime.ConsoleCredentialStore
 import org.astrbot.mobile.runtime.DashboardBootstrapCredential
+import org.astrbot.mobile.runtime.DashboardCredential
 import org.astrbot.mobile.runtime.ProtocolVersion
 import org.astrbot.mobile.runtime.RuntimeSnapshot
 import org.astrbot.mobile.runtime.RuntimeState
@@ -1056,7 +1060,16 @@ private fun AstrBotPage(
     onOpenWebConsole: () -> Unit,
 ) {
     val context = LocalContext.current
-    val bootstrapCredentials = remember { DashboardBootstrapCredential.read(context) }
+    // Keyed on the runtime state so the card refreshes as soon as the bundled
+    // AstrBot writes the credential file, and the disk read stays off the main
+    // thread instead of running during composition.
+    val bootstrapCredential by produceState<DashboardCredential>(
+        DashboardCredential.Missing,
+        context,
+        snapshot.astrBot,
+    ) {
+        value = withContext(Dispatchers.IO) { DashboardBootstrapCredential.read(context) }
+    }
     PageHeader(title = "AstrBot", description = "AstrBot userspace 与内置 Web 控制台。")
 
     NekoCard {
@@ -1091,16 +1104,20 @@ private fun AstrBotPage(
         CardDescription("在浏览器中打开 AstrBot 的完整控制台，管理模型、插件、知识库与平台配置。")
         Spacer(modifier = Modifier.height(10.dp))
         InfoRow("访问地址", ASTRBOT_WEB_URL, mono = true)
-        if (bootstrapCredentials != null) {
-            InfoRow("初始用户名", bootstrapCredentials.first, mono = true)
-            InfoRow("初始密码", bootstrapCredentials.second, mono = true)
+        val credential = bootstrapCredential
+        if (credential is DashboardCredential.Available) {
+            InfoRow("初始用户名", credential.username, mono = true)
+            InfoRow("初始密码", credential.password, mono = true)
         }
         Spacer(modifier = Modifier.height(10.dp))
         NoteBox(
-            if (bootstrapCredentials != null) {
-                "初始账号由手机本地随机生成，不写入安装包，只有本应用能读取；首次登录后必须同时更换用户名与密码（至少 8 位，含大小写字母与数字），改密成功后该口令随即失效。"
-            } else {
-                "初始账号在 AstrBot 首次启动时随机生成；启动值守后回到本页即可查看，首次登录仍需更换用户名与密码。"
+            when (credential) {
+                is DashboardCredential.Available ->
+                    "初始账号由手机本地随机生成，不写入安装包，只有本应用能读取；首次登录后必须同时更换用户名与密码（至少 8 位，含大小写字母与数字），改密成功后本应用会删除该口令文件。"
+                is DashboardCredential.Unreadable ->
+                    "读取初始口令失败：${credential.reason}。可稍后重试，或直接从应用数据目录的 astrbot/data 下查看口令文件。"
+                else ->
+                    "初始账号在 AstrBot 首次启动时随机生成；启动值守后本页会自动刷新并显示，首次登录仍需更换用户名与密码。"
             },
         )
         Spacer(modifier = Modifier.height(12.dp))
