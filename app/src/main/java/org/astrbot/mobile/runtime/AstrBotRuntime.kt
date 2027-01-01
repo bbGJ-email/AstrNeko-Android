@@ -2,6 +2,7 @@ package org.astrbot.mobile.runtime
 
 import android.content.Context
 import android.content.res.AssetManager
+import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
@@ -118,7 +119,12 @@ class AstrBotRuntime(context: Context, private val scope: CoroutineScope) {
         // installer streamed it directly from AssetManager. The cleanup runs before the
         // asset listing check so stale duplicates are removed even when the bundled tree
         // is missing or the listing fails.
-        ROOTFS_ARCHIVE_ASSET_NAMES.forEach { File(root, it).takeIf(File::isFile)?.delete() }
+        ROOTFS_ARCHIVE_ASSET_NAMES.forEach { name ->
+            val stale = File(root, name)
+            if (stale.isFile && !stale.delete()) {
+                Log.w(TAG, "Unable to delete stale rootfs archive ${stale.absolutePath}")
+            }
+        }
         val entries = appContext.assets.list(bundledRoot).orEmpty()
         if (entries.isEmpty()) return
         copyAssetTree(appContext.assets, bundledRoot, root)
@@ -184,6 +190,7 @@ class AstrBotRuntime(context: Context, private val scope: CoroutineScope) {
     }
 
     private companion object {
+        const val TAG = "AstrBotRuntime"
         const val RESTART_DELAY_MS = 2_000L
         const val LOCAL_PLATFORM_ID = "astrneko-local-qq"
         const val ASTRBOT_ONEBOT_PORT = 6198
