@@ -20,8 +20,9 @@ jobs:
         run: |
           set -euo pipefail
           # 仅当变更落在 Android 构建真正依赖的路径上时才跑完整构建：
-          # 源码目录、构建脚本、Gradle 配置与源码扩展名；文档、数据文件和本 workflow 自身不再触发。
-          pattern='^(app|vendor|scripts|gradle)/|^\.github/runtime/|^(build\.gradle\.kts|settings\.gradle\.kts|gradle\.properties|gradlew|gradlew\.bat)$|\.(kt|java|kts|gradle)$'
+          # 源码目录、构建脚本、Gradle 配置、源码扩展名与本 workflow 自身
+          # （CI 逻辑回归同样需要被构建验证）；文档与数据文件不触发。
+          pattern='^(app|vendor|scripts|gradle)/|^\.github/runtime/|^\.github/workflows/android\.yml$|^(build\.gradle\.kts|settings\.gradle\.kts|gradle\.properties|gradlew|gradlew\.bat)$|\.(kt|java|kts|gradle)$'
           case "${GITHUB_EVENT_NAME}" in
             pull_request)
               git fetch --no-tags origin "+refs/heads/${GITHUB_BASE_REF}:refs/remotes/origin/${GITHUB_BASE_REF}"
@@ -29,10 +30,22 @@ jobs:
               ;;
             push)
               before='${{ github.event.before }}'
-              if git cat-file -e "${before}^{commit}" 2>/dev/null; then
+              if git rev-parse --verify --quiet "${before}^{commit}" > /dev/null; then
                 changed="$(git diff --name-only "${before}..HEAD")"
               else
-                changed="$(git show --pretty=format: --name-only HEAD)"
+                # 新建分支（before 为全 0）或强推后旧提交不可达时，只比较 HEAD
+                # 单个提交会漏掉更早提交里的改动，因此改为与默认分支的 merge-base 比较。
+                default_branch='${{ github.event.repository.default_branch }}'
+                git fetch --no-tags origin "+refs/heads/${default_branch}:refs/remotes/origin/${default_branch}" || true
+                base="$(git merge-base "origin/${default_branch}" HEAD || true)"
+                if [ -n "${base}" ]; then
+                  changed="$(git diff --name-only "${base}..HEAD")"
+                else
+                  # 无法可靠判定变更范围时按「相关」处理：宁可多跑一次构建，
+                  # 也不能让必需检查在未构建的情况下变成绿色。
+                  echo "relevant=true" >> "$GITHUB_OUTPUT"
+                  exit 0
+                fi
               fi
               ;;
             *)

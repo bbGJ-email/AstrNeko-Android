@@ -10,7 +10,9 @@ from pathlib import Path
 
 from astrbot.core.utils.astrbot_path import get_astrbot_data_path
 from astrbot.core.utils.auth_password import (
-    DEFAULT_BOOTSTRAP_PASSWORD,
+    BOOTSTRAP_PASSWORD_FILENAME,
+    BOOTSTRAP_USERNAME,
+    generate_dashboard_password,
     hash_dashboard_password,
     hash_md5_dashboard_password,
     validate_dashboard_password,
@@ -134,8 +136,10 @@ class AstrBotConfig(dict):
 
     def _reset_generated_dashboard_password(self, conf: dict) -> None:
         generated_password = self._resolve_initial_dashboard_password()
-        # Bootstrap-only credential: always paired with a forced rotation.
-        conf["dashboard"]["username"] = "123456"
+        # Per-install random credential: the plaintext is published to the
+        # app-private data directory so the operator can read it in the Android
+        # console, and the first login still has to rotate it.
+        conf["dashboard"]["username"] = BOOTSTRAP_USERNAME
         conf["dashboard"]["pbkdf2_password"] = hash_dashboard_password(
             generated_password
         )
@@ -152,6 +156,31 @@ class AstrBotConfig(dict):
             "_generated_dashboard_password_change_required",
             True,
         )
+        self._publish_generated_dashboard_password(generated_password)
+
+    @staticmethod
+    def _publish_generated_dashboard_password(password: str) -> None:
+        """Hand the one-time credential to the local operator only.
+
+        The Android app reads this file from its private data directory and shows
+        the credential in the in-app console; anyone else on the device has no
+        way to learn the generated password.
+        """
+        try:
+            data_path = Path(get_astrbot_data_path())
+            data_path.mkdir(parents=True, exist_ok=True)
+            target = data_path / BOOTSTRAP_PASSWORD_FILENAME
+            target.write_text(
+                f"{BOOTSTRAP_USERNAME}\n{password}\n",
+                encoding="utf-8",
+            )
+            target.chmod(0o600)
+        except OSError as exc:
+            logger.warning("无法写入初始仪表盘口令文件: %s", exc)
+        logger.warning(
+            "仪表盘已生成随机初始账号 %s，请在 AstrNeko 应用内查看口令后再登录。",
+            BOOTSTRAP_USERNAME,
+        )
 
     @staticmethod
     def _consume_reset_dashboard_password_flag() -> bool:
@@ -161,12 +190,12 @@ class AstrBotConfig(dict):
     @staticmethod
     def _resolve_initial_dashboard_password() -> str:
         env_password = os.environ.get(DASHBOARD_INITIAL_PASSWORD_ENV)
-        if env_password is None:
-            return DEFAULT_BOOTSTRAP_PASSWORD
-        if env_password == DEFAULT_BOOTSTRAP_PASSWORD:
+        if env_password:
+            validate_dashboard_password(env_password)
             return env_password
-        validate_dashboard_password(env_password)
-        return env_password
+        # Never fall back to a fixed credential: every installation gets its own
+        # strong password that is only readable from the app-private data dir.
+        return generate_dashboard_password()
 
     def _config_schema_to_default_config(self, schema: dict) -> dict:
         """将 Schema 转换成 Config"""

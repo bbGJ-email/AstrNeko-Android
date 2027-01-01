@@ -17,11 +17,18 @@ COPY vendor/astrbot /opt/astrbot
 # --copies 让 venv 自带解释器副本，而不是指向基础镜像 /usr/bin/python3.12 的符号链接，
 # 这样跨阶段复制到 runtime 后解释器与 shebang 都不会失效。
 # 上游补丁（包含 `astrbot/dashboard/dist` 中预构建的 Nekolux 仪表盘）会安装到虚拟环境，
-# 以便将 `astrbot` 命令加入 PATH，并打包初始账号 `123456` 和强制修改凭证弹窗。
+# 以便将 `astrbot` 命令加入 PATH，并打包首启随机生成的仪表盘口令与强制改密弹窗。
+# ASTRBOT_BUILD_DASHBOARD 显式关闭：hatch 的构建钩子只在值为 1 时才重建前端，
+# 这里必须保留仓库中已提交的 dist，不能让安装过程重新生成或清空它。
+ENV ASTRBOT_BUILD_DASHBOARD=0
 RUN python3.12 -m venv --copies /opt/astrbot/.venv \
     && /opt/astrbot/.venv/bin/python -m pip install --upgrade pip \
     && /opt/astrbot/.venv/bin/python -m pip install --no-cache-dir -r /opt/astrbot/requirements.txt \
-    && /opt/astrbot/.venv/bin/python -m pip install --no-cache-dir --no-deps -e /opt/astrbot
+    && /opt/astrbot/.venv/bin/python -m pip install --no-cache-dir --no-deps -e /opt/astrbot \
+    && test -f /opt/astrbot/astrbot/dashboard/dist/index.html \
+    && cd /opt/astrbot/astrbot/dashboard/dist \
+    && sha256sum -c --quiet SHA256SUMS \
+    && cd /
 
 FROM --platform=$TARGETPLATFORM ${BASE_IMAGE} AS runtime
 
@@ -55,6 +62,7 @@ RUN mkdir -p /rootfs/opt /rootfs/dev /rootfs/proc /rootfs/sys /rootfs/run /rootf
     && test -x /rootfs/opt/astrbot/.venv/bin/python \
     && test -f /rootfs/opt/astrbot/.venv/bin/python3.12 \
     && test ! -L /rootfs/opt/astrbot/.venv/bin/python3.12 \
+    && test -f /rootfs/opt/astrbot/astrbot/dashboard/dist/index.html \
     && tar --numeric-owner --owner=0 --group=0 --sort=name \
        -czf /rootfs-arm64.tar.gz -C /rootfs .
 

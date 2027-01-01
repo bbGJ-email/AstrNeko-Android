@@ -256,7 +256,9 @@ DEFAULT_CONFIG = {
     "no_proxy": ["localhost", "127.0.0.1", "::1", "10.*", "192.168.*"],
     "dashboard": {
         "enable": True,
-        "username": "123456",
+        # Assets from the Android console; the password is generated per install
+        # on first launch and published to data/dashboard_initial_password.txt.
+        "username": "astrneko",
         "password": "",
         "pbkdf2_password": "",
         "password_storage_upgraded": False,

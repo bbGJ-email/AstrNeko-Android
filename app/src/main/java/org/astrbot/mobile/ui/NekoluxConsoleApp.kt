@@ -68,6 +68,7 @@ import org.astrbot.mobile.runtime.AuthPromptBroker
 import org.astrbot.mobile.runtime.ComponentState
 import org.astrbot.mobile.runtime.ConsoleAccountRules
 import org.astrbot.mobile.runtime.ConsoleCredentialStore
+import org.astrbot.mobile.runtime.DashboardBootstrapCredential
 import org.astrbot.mobile.runtime.ProtocolVersion
 import org.astrbot.mobile.runtime.RuntimeSnapshot
 import org.astrbot.mobile.runtime.RuntimeState
@@ -1044,7 +1045,7 @@ private fun OverviewPage(
         }
     }
 
-    NoteBox("初始账户与密码均为 123456；首次进入控制台后会弹窗要求修改用户名与密码。AstrBot 网页使用同一组初始凭据。")
+    NoteBox("协议端控制台初始账户与密码均为 123456，首次进入后会弹窗要求修改；AstrBot 网页使用首启随机生成的独立口令，可在 AstrBot 页查看。")
 }
 
 @Composable
@@ -1054,6 +1055,8 @@ private fun AstrBotPage(
     onStop: () -> Unit,
     onOpenWebConsole: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val bootstrapCredentials = remember { DashboardBootstrapCredential.read(context) }
     PageHeader(title = "AstrBot", description = "AstrBot userspace 与内置 Web 控制台。")
 
     NekoCard {
@@ -1088,10 +1091,18 @@ private fun AstrBotPage(
         CardDescription("在浏览器中打开 AstrBot 的完整控制台，管理模型、插件、知识库与平台配置。")
         Spacer(modifier = Modifier.height(10.dp))
         InfoRow("访问地址", ASTRBOT_WEB_URL, mono = true)
-        InfoRow("初始用户名", ConsoleAccountRules.DEFAULT_USERNAME, mono = true)
-        InfoRow("初始密码", ConsoleAccountRules.DEFAULT_PASSWORD, mono = true)
+        if (bootstrapCredentials != null) {
+            InfoRow("初始用户名", bootstrapCredentials.first, mono = true)
+            InfoRow("初始密码", bootstrapCredentials.second, mono = true)
+        }
         Spacer(modifier = Modifier.height(10.dp))
-        NoteBox("首次使用初始凭据进入 AstrBot 网页后，会弹出「修改账户」窗口，需要同时更换用户名和新密码（至少 8 位，含大小写字母与数字）。")
+        NoteBox(
+            if (bootstrapCredentials != null) {
+                "初始账号由手机本地随机生成，不写入安装包，只有本应用能读取；首次登录后必须同时更换用户名与密码（至少 8 位，含大小写字母与数字），改密成功后该口令随即失效。"
+            } else {
+                "初始账号在 AstrBot 首次启动时随机生成；启动值守后回到本页即可查看，首次登录仍需更换用户名与密码。"
+            },
+        )
         Spacer(modifier = Modifier.height(12.dp))
         NekoButton(
             text = "打开 AstrBot 网页",
