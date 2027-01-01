@@ -77,7 +77,9 @@ import org.astrbot.mobile.runtime.ProtocolVersion
 import org.astrbot.mobile.runtime.RuntimeSnapshot
 import org.astrbot.mobile.runtime.RuntimeState
 
-private const val ASTRBOT_WEB_URL = "http://127.0.0.1:6185"
+// 回环访问统一使用 localhost 主机名：network_security_config 的 <domain> 只支持主机名，
+// 明文放行规则因此只对 localhost 生效。
+private const val ASTRBOT_WEB_URL = "http://localhost:6185"
 private const val ONEBOT_PUBLIC_HOST = "127.0.0.1:6199"
 private const val ASTRBOT_ONEBOT_URL = "ws://127.0.0.1:6198/ws"
 
