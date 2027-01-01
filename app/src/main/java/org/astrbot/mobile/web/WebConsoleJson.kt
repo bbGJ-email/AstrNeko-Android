@@ -16,7 +16,7 @@ import org.astrbot.mobile.runtime.RuntimeSnapshot
  * state: no remote address, and never a credential.
  */
 object WebConsoleJson {
-    const val ASTRBOT_URL = "http://127.0.0.1:6185"
+    const val ASTRBOT_URL = "http://localhost:6185"
 
     fun state(snapshot: RuntimeSnapshot): String = buildJsonObject {
         put("serviceRunning", snapshot.serviceRunning)

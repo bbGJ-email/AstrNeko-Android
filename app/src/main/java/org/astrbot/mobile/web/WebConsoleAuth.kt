@@ -9,8 +9,9 @@ import java.security.SecureRandom
  * The console only listens on loopback, but loopback is reachable by every app
  * on the device and by any page the browser loads, so each launch mints a fresh
  * random token. The Compose console shows the token and the browser page sends
- * it back through the `Authorization` header, the `X-Console-Token` header or
- * the `token` query parameter.
+ * it back through an `Authorization: Bearer` header (or the `X-Console-Token`
+ * header). Query parameters and cookies are deliberately not accepted: they leak
+ * through the address bar, history, access logs and cross-site requests.
  */
 internal object WebConsoleAuth {
     private const val TOKEN_BYTES = 16

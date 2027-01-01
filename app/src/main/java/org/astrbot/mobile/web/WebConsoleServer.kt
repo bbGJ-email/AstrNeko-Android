@@ -5,11 +5,13 @@ import android.util.Log
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.Url
 import io.ktor.server.application.Application
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.cio.CIO
 import io.ktor.server.engine.EmbeddedServer
 import io.ktor.server.engine.embeddedServer
+import io.ktor.server.request.ApplicationRequest
 import io.ktor.server.request.receiveText
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
@@ -30,8 +32,10 @@ import org.astrbot.mobile.runtime.RuntimeState
  *
  * Loopback is still shared with every other app on the device, so every API
  * route requires the per-launch token that [WebConsoleStatus] hands to the
- * Compose console. The token is only accepted from a request header: query
- * parameters end up in the address bar, history and access logs.
+ * Compose console. Loopback is not treated as a security boundary: the token is
+ * only accepted from a request header, the `Host` header must stay loopback, and
+ * cross-origin requests plus non-JSON POST bodies are rejected so a hostile page
+ * cannot drive the runtime with a simple cross-site request.
  */
 class WebConsoleServer(private val context: Context) {
     private var engine: EmbeddedServer<*, *>? = null
@@ -81,6 +85,7 @@ class WebConsoleServer(private val context: Context) {
             }
             post("/api/service") {
                 if (call.rejectWithoutToken()) return@post
+                if (call.rejectUnlessJson()) return@post
                 val body = call.body()
                 when (body["action"]) {
                     "start" -> handle(call) { RuntimeService.start(context) }
@@ -90,6 +95,7 @@ class WebConsoleServer(private val context: Context) {
             }
             post("/api/protocol") {
                 if (call.rejectWithoutToken()) return@post
+                if (call.rejectUnlessJson()) return@post
                 val body = call.body()
                 val version = when (body["version"]) {
                     "onebot12" -> ProtocolVersion.ONEBOT_12
@@ -104,6 +110,7 @@ class WebConsoleServer(private val context: Context) {
             }
             post("/api/login") {
                 if (call.rejectWithoutToken()) return@post
+                if (call.rejectUnlessJson()) return@post
                 val body = call.body()
                 val uin = body["uin"].orEmpty().trim().toLongOrNull()
                 val password = body["password"].orEmpty()
@@ -121,14 +128,49 @@ class WebConsoleServer(private val context: Context) {
 
     /**
      * Rejects the call with 401 unless it carries the console token, and returns
-     * true so the route can stop before touching the runtime.
+     * true so the route can stop before touching the runtime. Loopback hosts and
+     * no cross-origin requests are required first, so a page on another origin
+     * cannot use this port even when it somehow learns the token.
      */
     private suspend fun ApplicationCall.rejectWithoutToken(): Boolean {
+        if (!request.isLoopbackHost()) {
+            respondJson(WebConsoleJson.error("仅允许回环主机访问"), HttpStatusCode.Forbidden)
+            return true
+        }
+        if (!request.isTrustedOrigin()) {
+            respondJson(WebConsoleJson.error("拒绝跨源请求"), HttpStatusCode.Forbidden)
+            return true
+        }
         if (WebConsoleAuth.matches(token, providedToken())) return false
         respondJson(WebConsoleJson.error("控制台口令无效"), HttpStatusCode.Unauthorized)
         return true
     }
 
+    /** POST bodies must be JSON so cross-site simple requests fail the preflight. */
+    private suspend fun ApplicationCall.rejectUnlessJson(): Boolean {
+        val contentType = request.headers[HttpHeaders.ContentType].orEmpty()
+        if (contentType.startsWith(JSON_CONTENT_TYPE, ignoreCase = true)) return false
+        respondJson(
+            WebConsoleJson.error("请求需使用 application/json"),
+            HttpStatusCode.UnsupportedMediaType,
+        )
+        return true
+    }
+
+    private fun ApplicationRequest.isLoopbackHost(): Boolean {
+        val header = headers[HttpHeaders.Host] ?: return false
+        val name = when {
+            header.startsWith("[") -> header.substringAfter('[').substringBefore(']')
+            else -> header.substringBefore(':')
+        }
+        return name.lowercase() in LOOPBACK_HOSTS
+    }
+
+    private fun ApplicationRequest.isTrustedOrigin(): Boolean {
+        val origin = headers[HttpHeaders.Origin] ?: return true
+        val host = runCatching { Url(origin).host }.getOrNull() ?: return false
+        return host.trim('[', ']').lowercase() in LOOPBACK_HOSTS
+    }
     private fun ApplicationCall.providedToken(): String? {
         val bearer = request.headers[HttpHeaders.Authorization]
             ?.trim()
@@ -163,6 +205,8 @@ class WebConsoleServer(private val context: Context) {
         const val HOST = "127.0.0.1"
         const val PORT = 6200
         const val TOKEN_HEADER = "X-Console-Token"
+        const val JSON_CONTENT_TYPE = "application/json"
+        val LOOPBACK_HOSTS = setOf("localhost", "127.0.0.1", "::1")
         const val INDEX_ASSET = "web/index.html"
         const val FALLBACK_HTML =
             "<!doctype html><meta charset=\"utf-8\"><title>AstrNeko</title>" +

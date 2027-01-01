@@ -19,25 +19,36 @@ class AstrNekoApp : Application() {
     override fun onCreate() {
         super.onCreate()
         // Only the main process owns the listener, so a secondary process never
-        // fights over port 6200 and never reports a bogus failed state.
-        if (!isMainProcess()) return
+        // fights over port 6200 and never reports a bogus failed state. When the
+        // process name cannot be determined we stay conservative and skip the
+        // bind; the in-app console can still retry it from the foreground.
+        val process = currentProcessName()
+        if (process == null) {
+            Log.w(TAG, "Process name unavailable; skipping web console bind")
+            return
+        }
+        if (process != packageName) return
         if (!WebConsoleController.start(this)) {
             Log.w(TAG, "Web console unavailable; the Compose console can retry")
         }
     }
 
-    private fun isMainProcess(): Boolean {
-        val current = currentProcessName() ?: return true
-        return current == packageName
-    }
-
     private fun currentProcessName(): String? {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            return runCatching { Application.getProcessName() }.getOrNull()
+            val name = try {
+                Application.getProcessName()
+            } catch (e: Exception) {
+                Log.w(TAG, "Unable to read the process name: ${e.message}")
+                null
+            }
+            if (!name.isNullOrEmpty()) return name
         }
-        return runCatching {
-            File("/proc/self/cmdline").readText().trim('\u0000', ' ')
-        }.getOrNull()?.takeIf { it.isNotEmpty() }
+        return try {
+            File("/proc/self/cmdline").readText().trim('\u0000', ' ').takeIf { it.isNotEmpty() }
+        } catch (e: Exception) {
+            Log.w(TAG, "Unable to read /proc/self/cmdline: ${e.message}")
+            null
+        }
     }
 
     private companion object {

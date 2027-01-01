@@ -57,14 +57,19 @@ bridge run in the same app process, so no external server has to be configured.
 The same dual-end dashboard is also served as a web page so the phone browser can
 drive the app through a URL instead of the Compose screen:
 
-- URL: `http://127.0.0.1:6200`. The AstrBot tab of the in-app console shows the
+- URL: `http://localhost:6200`. The AstrBot tab of the in-app console shows the
   address and can open it in the system browser.
 - The page is bundled in `app/src/main/assets/web/index.html` and served by
   `WebConsoleServer`, which is started from `AstrNekoApp` and binds to
-  `127.0.0.1` only — it is never reachable from the LAN.
+  `127.0.0.1`. Loopback is **not** a security boundary: any app on the device can
+  reach it, and a browser page could be tricked into talking to it. Every
+  `/api/*` route therefore requires the random per-launch token that the in-app
+  console displays (sent as `Authorization: Bearer` / `X-Console-Token`, never as
+  a query parameter), rejects non-loopback `Host` headers, rejects cross-origin
+  requests and only accepts JSON bodies. Loopback only removes LAN exposure.
 - Tabs switch between **AstrBot** and **协议端**. The AstrBot tab carries the
   runtime status, the start/stop buttons and a shortcut to the AstrBot dashboard
-  (`http://127.0.0.1:6185`); the protocol tab carries the OneBot 11/12 selector
+  (`http://localhost:6185`); the protocol tab carries the OneBot 11/12 selector
   and QQ sign-in.
 - JSON API used by the page: `GET /api/state`, `POST /api/service`,
   `POST /api/protocol`, `POST /api/login`. `GET /api/state` only describes local
@@ -92,15 +97,16 @@ layout as the Nekolux web console). Tabs: Overview, AstrBot, 协议端.
 | Surface | Username | Initial password | Bootstrap behavior |
 | --- | --- | --- | --- |
 | In-app console & protocol panel | `123456` | `123456` | Sign-in gate; after the first successful sign-in a persistent modal forces a new username and strong password before anything else can be used. |
-| AstrBot dashboard (embedded WebView, `http://127.0.0.1:6185`) | `123456` | `123456` | First login redirects into the normal console shell and opens the "请修改初始账户" modal; both fields are required and weak/bootstrap values are rejected. |
+| AstrBot dashboard (embedded WebView, `http://localhost:6185`) | `astrneko` | random per install | The bundled AstrBot generates a strong random password on first launch, publishes it to `data/dashboard_initial_password.txt` and marks the account for forced rotation. The in-app console shows that username/password; the first login has to replace both, and the app deletes the plaintext file afterwards. |
 
 - The app credential is stored keystore-sealed (AES-GCM, PBKDF2-SHA256 hash) in
   `ConsoleCredentialStore`; no plaintext password is persisted.
-- The vendored AstrBot generates the `123456` bootstrap credential with
-  `password_change_required = true` and `username = "123456"` on first launch.
-  `AstrBotRuntime` seeds `data/cmd_config.json` with empty dashboard hashes so
-  that bootstrap runs on the first start.
+- The vendored AstrBot never ships a fixed dashboard password: on first launch it
+  generates one with `generate_dashboard_password()` and sets
+  `password_change_required = true` with `username = "astrneko"`. `AstrBotRuntime`
+  seeds `data/cmd_config.json` with empty dashboard hashes so that bootstrap runs
+  on the first start.
 - After rotation the password must be at least 8 characters with upper/lower
   case and a digit; the new username must be at least 3 characters and cannot
-  stay `123456`. Changes survive restarts and are never reset automatically.
+  stay `astrneko`. Changes survive restarts and are never reset automatically.
 - The AstrBot dashboard WebView only navigates to loopback hosts.

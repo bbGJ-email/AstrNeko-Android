@@ -24,7 +24,7 @@ class WebConsoleJsonTest {
         assertTrue(json.contains("\"astrBot\":\"ready\""))
         assertTrue(json.contains("\"qqProtocol\":\"degraded\""))
         assertTrue(json.contains("\"protocolVersion\":\"onebot12\""))
-        assertTrue(json.contains("\"astrBotUrl\":\"http://127.0.0.1:6185\""))
+        assertTrue(json.contains("\"astrBotUrl\":\"http://localhost:6185\""))
         assertTrue(json.contains("\"oneBotEndpoint\":\"ws://127.0.0.1:6199/onebot/v12\""))
     }
 
