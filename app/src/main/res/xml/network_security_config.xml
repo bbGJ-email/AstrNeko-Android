@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Cleartext HTTP is only allowed towards the loopback interfaces that host the
+  bundled AstrBot dashboard (127.0.0.1:6185) and the phone-side web console
+  (127.0.0.1:6200). Every other destination keeps the platform default, so
+  plugin downloads and upstream APIs cannot be silently downgraded to HTTP.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">127.0.0.1</domain>
+        <domain includeSubdomains="false">localhost</domain>
+    </domain-config>
+</network-security-config>

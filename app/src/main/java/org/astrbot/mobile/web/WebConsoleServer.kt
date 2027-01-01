@@ -26,10 +26,15 @@ import org.astrbot.mobile.runtime.RuntimeState
  * both ends, so the page only drives the local foreground service. It binds to
  * loopback only, exactly like the OneBot bridge, so nothing is exposed to the
  * network.
+ *
+ * Loopback is still shared with every other app on the device, so the whole
+ * `/api/*` surface requires the per-launch token that [WebConsoleStatus] hands
+ * to the Compose console.
  */
 class WebConsoleServer(private val context: Context) {
     private var engine: EmbeddedServer<*, *>? = null
     private var indexHtml: String = FALLBACK_HTML
+    private val token: String = WebConsoleAuth.generate()
 
     @Synchronized
     fun start() {
@@ -43,7 +48,7 @@ class WebConsoleServer(private val context: Context) {
         val url = "http://$HOST:$PORT"
         runCatching {
             engine = embeddedServer(CIO, host = HOST, port = PORT) { module() }.start(wait = false)
-            WebConsoleStatus.markRunning(url)
+            WebConsoleStatus.markRunning(url, token)
             Log.i(TAG, "Web console listening on $url")
         }.onFailure {
             Log.w(TAG, "Unable to start web console: ${it.message}")
@@ -64,9 +69,11 @@ class WebConsoleServer(private val context: Context) {
                 call.respondText(indexHtml, ContentType.Text.Html)
             }
             get("/api/state") {
+                if (call.rejectWithoutToken()) return@get
                 call.respondJson(WebConsoleJson.state(RuntimeState.snapshot.value))
             }
             post("/api/service") {
+                if (call.rejectWithoutToken()) return@post
                 val body = call.body()
                 when (body["action"]) {
                     "start" -> handle(call) { RuntimeService.start(context) }
@@ -75,6 +82,7 @@ class WebConsoleServer(private val context: Context) {
                 }
             }
             post("/api/protocol") {
+                if (call.rejectWithoutToken()) return@post
                 val body = call.body()
                 val version = when (body["version"]) {
                     "onebot12" -> ProtocolVersion.ONEBOT_12
@@ -88,6 +96,7 @@ class WebConsoleServer(private val context: Context) {
                 }
             }
             post("/api/login") {
+                if (call.rejectWithoutToken()) return@post
                 val body = call.body()
                 val uin = body["uin"].orEmpty().trim().toLongOrNull()
                 val password = body["password"].orEmpty()
@@ -101,6 +110,28 @@ class WebConsoleServer(private val context: Context) {
                 }
             }
         }
+    }
+
+    /**
+     * Rejects the call with 401 unless it carries the console token, and returns
+     * true so the route can stop before touching the runtime.
+     */
+    private suspend fun ApplicationCall.rejectWithoutToken(): Boolean {
+        if (WebConsoleAuth.matches(token, providedToken())) return false
+        respondJson(WebConsoleJson.error("控制台口令无效"), HttpStatusCode.Unauthorized)
+        return true
+    }
+
+    private fun ApplicationCall.providedToken(): String? {
+        val header = request.headers["Authorization"]
+            ?.trim()
+            ?.removePrefix("Bearer ")
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+        if (header != null) return header
+        val custom = request.headers[TOKEN_HEADER]?.trim()?.takeIf { it.isNotEmpty() }
+        if (custom != null) return custom
+        return request.queryParameters["token"]?.trim()?.takeIf { it.isNotEmpty() }
     }
 
     private suspend fun handle(call: ApplicationCall, action: () -> Unit) {
@@ -123,6 +154,7 @@ class WebConsoleServer(private val context: Context) {
         const val TAG = "AstrNekoWebConsole"
         const val HOST = "127.0.0.1"
         const val PORT = 6200
+        const val TOKEN_HEADER = "X-Console-Token"
         const val INDEX_ASSET = "web/index.html"
         const val FALLBACK_HTML =
             "<!doctype html><meta charset=\"utf-8\"><title>AstrNeko</title>" +
