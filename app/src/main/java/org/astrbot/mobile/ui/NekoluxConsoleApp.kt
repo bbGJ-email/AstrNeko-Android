@@ -42,7 +42,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -57,6 +59,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -68,11 +73,18 @@ import org.astrbot.mobile.runtime.AuthPromptBroker
 import org.astrbot.mobile.runtime.ComponentState
 import org.astrbot.mobile.runtime.ConsoleAccountRules
 import org.astrbot.mobile.runtime.ConsoleCredentialStore
+import org.astrbot.mobile.runtime.DashboardBootstrapCredential
+import org.astrbot.mobile.runtime.DashboardCredential
 import org.astrbot.mobile.runtime.ProtocolVersion
 import org.astrbot.mobile.runtime.RuntimeSnapshot
 import org.astrbot.mobile.runtime.RuntimeState
+import org.astrbot.mobile.web.WebConsoleController
+import org.astrbot.mobile.web.WebConsoleStatus
 
-private const val ASTRBOT_WEB_URL = "http://127.0.0.1:6185"
+// 回环访问统一使用 localhost 主机名：network_security_config 的 <domain> 只支持主机名，
+// 明文放行规则因此只对 localhost 生效。
+private const val ASTRBOT_WEB_URL = "http://localhost:6185"
+private const val WEB_CONSOLE_URL = "http://localhost:6200"
 private const val ONEBOT_PUBLIC_HOST = "127.0.0.1:6199"
 private const val ASTRBOT_ONEBOT_URL = "ws://127.0.0.1:6198/ws"
 
@@ -96,6 +108,7 @@ fun NekoluxConsoleApp(
     onStop: () -> Unit,
     onProtocolSelect: (ProtocolVersion) -> Unit,
     onLogin: (Long, String) -> Unit,
+    onOpenConsole: (String) -> Unit,
 ) {
     val context = LocalContext.current
     val store = remember { ConsoleCredentialStore(context) }
@@ -149,6 +162,7 @@ fun NekoluxConsoleApp(
                             onProtocolSelect = onProtocolSelect,
                             onQqLogin = onLogin,
                             onOpenWebConsole = { webConsoleOpen = true },
+                            onOpenConsole = { onOpenConsole(WEB_CONSOLE_URL) },
                         )
                     }
                 }
@@ -198,6 +212,7 @@ private fun ConsoleShell(
     onProtocolSelect: (ProtocolVersion) -> Unit,
     onQqLogin: (Long, String) -> Unit,
     onOpenWebConsole: () -> Unit,
+    onOpenConsole: () -> Unit,
 ) {
     var tabName by rememberSaveable { mutableStateOf(ConsoleTab.OVERVIEW.name) }
     val currentTab = ConsoleTab.valueOf(tabName)
@@ -259,6 +274,7 @@ private fun ConsoleShell(
                             onStart = onStart,
                             onStop = onStop,
                             onOpenWebConsole = onOpenWebConsole,
+                            onOpenConsole = onOpenConsole,
                         )
                         ConsoleTab.PROTOCOL -> ProtocolPage(
                             snapshot = snapshot,
@@ -1044,7 +1060,7 @@ private fun OverviewPage(
         }
     }
 
-    NoteBox("初始账户与密码均为 123456；首次进入控制台后会弹窗要求修改用户名与密码。AstrBot 网页使用同一组初始凭据。")
+    NoteBox("协议端控制台初始账户与密码均为 123456，首次进入后会弹窗要求修改；AstrBot 网页使用首启随机生成的独立口令，可在 AstrBot 页查看。")
 }
 
 @Composable
@@ -1053,8 +1069,24 @@ private fun AstrBotPage(
     onStart: () -> Unit,
     onStop: () -> Unit,
     onOpenWebConsole: () -> Unit,
+    onOpenConsole: () -> Unit,
 ) {
-    PageHeader(title = "AstrBot", description = "AstrBot userspace 与内置 Web 控制台。")
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var credentialRefresh by remember { mutableStateOf(0) }
+    // Keyed on the runtime state so the card refreshes as soon as the bundled
+    // AstrBot writes the credential file, and the disk read stays off the main
+    // thread instead of running during composition.
+    val bootstrapCredential by produceState<DashboardCredential>(
+        DashboardCredential.Missing,
+        context,
+        snapshot.astrBot,
+        credentialRefresh,
+    ) {
+        value = withContext(Dispatchers.IO) { DashboardBootstrapCredential.read(context) }
+    }
+    val webConsole by WebConsoleStatus.state.collectAsState()
+    PageHeader(title = "AstrBot", description = "手机同时负责 AstrBot 运行时与协议端，可直接用浏览器访问控制台。")
 
     NekoCard {
         StatusHeader(
@@ -1083,21 +1115,93 @@ private fun AstrBotPage(
     }
 
     NekoCard {
-        CardTitle("Web 控制台")
+        CardTitle("AstrBot 网页面板")
         Spacer(modifier = Modifier.height(4.dp))
         CardDescription("在浏览器中打开 AstrBot 的完整控制台，管理模型、插件、知识库与平台配置。")
         Spacer(modifier = Modifier.height(10.dp))
         InfoRow("访问地址", ASTRBOT_WEB_URL, mono = true)
-        InfoRow("初始用户名", ConsoleAccountRules.DEFAULT_USERNAME, mono = true)
-        InfoRow("初始密码", ConsoleAccountRules.DEFAULT_PASSWORD, mono = true)
+        val credential = bootstrapCredential
+        if (credential is DashboardCredential.Available) {
+            InfoRow("初始用户名", credential.username, mono = true)
+            InfoRow("初始密码", credential.password, mono = true)
+        }
         Spacer(modifier = Modifier.height(10.dp))
-        NoteBox("首次使用初始凭据进入 AstrBot 网页后，会弹出「修改账户」窗口，需要同时更换用户名和新密码（至少 8 位，含大小写字母与数字）。")
+        NoteBox(
+            when (credential) {
+                is DashboardCredential.Available ->
+                    if (credential.rotationUnverified) {
+                        "无法确认该口令是否已经轮换（运行时配置无法解析）。请尽快在 AstrBot 面板里完成改密，然后点击下方「删除本机口令文件」，避免明文长期留在磁盘上。"
+                    } else {
+                        "初始账号由手机本地随机生成，不写入安装包，只有本应用能读取；首次登录后必须同时更换用户名与密码（至少 8 位，含大小写字母与数字），改密成功后本应用会删除该口令文件。"
+                    }
+                is DashboardCredential.Unreadable ->
+                    "读取初始口令失败：${credential.reason}。可稍后重试，或直接从应用数据目录的 astrbot/data 下查看口令文件。"
+                else ->
+                    "初始账号在 AstrBot 首次启动时随机生成；启动值守后本页会自动刷新并显示，首次登录仍需更换用户名与密码。"
+            },
+        )
+        if (credential is DashboardCredential.Available && credential.rotationUnverified) {
+            Spacer(modifier = Modifier.height(8.dp))
+            NekoButton(
+                text = "删除本机口令文件",
+                onClick = {
+                    scope.launch {
+                        withContext(Dispatchers.IO) { DashboardBootstrapCredential.clear(context) }
+                        credentialRefresh += 1
+                    }
+                },
+                kind = NekoButtonKind.OUTLINE,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
         Spacer(modifier = Modifier.height(12.dp))
         NekoButton(
             text = "打开 AstrBot 网页",
             onClick = onOpenWebConsole,
             modifier = Modifier.fillMaxWidth(),
         )
+    }
+
+    NekoCard {
+        CardTitle("手机 Web 控制台")
+        Spacer(modifier = Modifier.height(4.dp))
+        CardDescription("手机本身即是服务器：AstrBot 与协议端都运行在本机，可在手机浏览器打开该地址，用「AstrBot / 协议端」双端切换管理同一套本地服务。")
+        Spacer(modifier = Modifier.height(10.dp))
+        InfoRow("访问地址", WEB_CONSOLE_URL, mono = true)
+        if (webConsole.token.isNotBlank()) {
+            InfoRow("访问口令", webConsole.token, mono = true)
+        }
+        Spacer(modifier = Modifier.height(10.dp))
+        NoteBox(
+            when {
+                webConsole.token.isNotBlank() ->
+                    "回环地址对同设备的所有应用可见，因此操作接口需要上面这次启动随机生成的访问口令。口令不会写进 URL，请在页面点击「输入访问口令」后粘贴；页面只把它保存在当前标签页并随请求头发送。"
+                webConsole.error != null ->
+                    "控制台未能启动：${webConsole.error}；其余功能不受影响，可点击下方「重试启动控制台」。"
+                else ->
+                    "控制台启动后会在这里显示本次进程的访问口令。"
+            },
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+        NekoButton(
+            text = "在浏览器打开控制台",
+            onClick = onOpenConsole,
+            kind = NekoButtonKind.OUTLINE,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        if (webConsole.error != null) {
+            Spacer(modifier = Modifier.height(8.dp))
+            NekoButton(
+                text = "重试启动控制台",
+                onClick = {
+                    scope.launch {
+                        withContext(Dispatchers.IO) { WebConsoleController.restart(context) }
+                    }
+                },
+                kind = NekoButtonKind.OUTLINE,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
     }
 
     NekoCard {

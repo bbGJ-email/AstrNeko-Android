@@ -165,8 +165,9 @@ class AstrBotRuntime(context: Context, private val scope: CoroutineScope) {
                     .put("enable", true)
                     .put("host", "127.0.0.1")
                     .put("port", 6185)
-                    // The bundled AstrBot initializes 123456/123456 with a
-                    // pending rotation flag when these fields are left empty.
+                    // Empty password fields make the bundled AstrBot generate a
+                    // random per-install credential and publish it through
+                    // DashboardBootstrapCredential for the first sign-in.
                     .put("password", "")
                     .put("pbkdf2_password", ""),
             )

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Cleartext HTTP is only allowed towards the loopback host name `localhost`,
+  which is what this app uses for the bundled AstrBot dashboard
+  (http://localhost:6185) and the phone-side web console (http://localhost:6200).
+  The <domain> element only accepts host names, so the numeric loopback address is
+  deliberately not listed here; every other destination keeps the platform default
+  and can never be silently downgraded to HTTP.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">localhost</domain>
+    </domain-config>
+</network-security-config>

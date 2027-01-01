@@ -14,10 +14,13 @@ _MD5_HASH_LENGTH = 32
 _DASHBOARD_PASSWORD_MIN_LENGTH = 8
 _GENERATED_DASHBOARD_PASSWORD_LENGTH = 24
 DEFAULT_DASHBOARD_PASSWORD = "astrbot"
-# First-run launch credential for the local AstrBot console. It is deliberately
-# weak so the operator can sign in, and every first login must rotate it.
-DEFAULT_BOOTSTRAP_PASSWORD = "123456"
-BOOTSTRAP_USERNAME = "123456"
+# First-run account of the local AstrBot console. Only the user name is fixed:
+# the password is generated per installation (generate_dashboard_password) and
+# published to the app-private data directory, so no credential is shared
+# between devices and every first login still has to rotate it.
+BOOTSTRAP_USERNAME = "astrneko"
+# File (inside the AstrBot data directory) holding the one-time credential.
+BOOTSTRAP_PASSWORD_FILENAME = "dashboard_initial_password.txt"
 
 
 def generate_dashboard_password() -> str:

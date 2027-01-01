@@ -18,11 +18,19 @@ COPY vendor/astrbot /opt/astrbot
 # 这样跨阶段复制到 runtime 后解释器与 shebang 都不会失效。
 # Vendor patches (including the prebuilt Nekolux dashboard under
 # astrbot/dashboard/dist) are installed into the venv so the `astrbot` entrypoint
-# is on PATH and ships with the initial 123456 bootstrap credentials + modal.
+# is on PATH and ships with the random first-run dashboard credential + modal.
+# ASTRBOT_BUILD_DASHBOARD is pinned to 0: the hatch build hook only rebuilds the
+# frontend when it is 1, so the committed dist can never be regenerated or
+# cleared by the install step.
+ENV ASTRBOT_BUILD_DASHBOARD=0
 RUN python3.12 -m venv --copies /opt/astrbot/.venv \
     && /opt/astrbot/.venv/bin/python -m pip install --upgrade pip \
     && /opt/astrbot/.venv/bin/python -m pip install --no-cache-dir -r /opt/astrbot/requirements.txt \
-    && /opt/astrbot/.venv/bin/python -m pip install --no-cache-dir --no-deps -e /opt/astrbot
+    && /opt/astrbot/.venv/bin/python -m pip install --no-cache-dir --no-deps -e /opt/astrbot \
+    && test -f /opt/astrbot/astrbot/dashboard/dist/index.html \
+    && cd /opt/astrbot/astrbot/dashboard/dist \
+    && sha256sum -c --quiet SHA256SUMS \
+    && cd /
 
 FROM --platform=$TARGETPLATFORM ${BASE_IMAGE} AS runtime
 
@@ -55,6 +63,7 @@ RUN mkdir -p /rootfs/opt /rootfs/dev /rootfs/proc /rootfs/sys /rootfs/run /rootf
     && test -x /rootfs/opt/astrbot/.venv/bin/python \
     && test -f /rootfs/opt/astrbot/.venv/bin/python3.12 \
     && test ! -L /rootfs/opt/astrbot/.venv/bin/python3.12 \
+    && test -f /rootfs/opt/astrbot/astrbot/dashboard/dist/index.html \
     && tar --numeric-owner --owner=0 --group=0 --sort=name \
        -czf /rootfs-arm64.tar.gz -C /rootfs .
 
