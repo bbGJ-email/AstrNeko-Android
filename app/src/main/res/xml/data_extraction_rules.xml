@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  allowBackup="false" 只关闭云备份；Android 12+ 的设备间直传仍需在这里显式排除。
+  首启口令的明文文件与它的 Keystore 加密副本都不应该离开本机：
+  换机后 Keystore 密钥一并失效，迁移过去也只是无用的密文。
+-->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude
+            domain="file"
+            path="astrbot/data/dashboard_initial_password.txt" />
+        <exclude
+            domain="sharedpref"
+            path="dashboard_bootstrap_v1.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude
+            domain="file"
+            path="astrbot/data/dashboard_initial_password.txt" />
+        <exclude
+            domain="sharedpref"
+            path="dashboard_bootstrap_v1.xml" />
+    </device-transfer>
+</data-extraction-rules>
