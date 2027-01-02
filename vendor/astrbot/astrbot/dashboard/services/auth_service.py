@@ -4,6 +4,7 @@ import asyncio
 import datetime
 import os
 from dataclasses import dataclass
+from pathlib import Path
 
 import jwt
 import pyotp
@@ -17,9 +18,10 @@ from astrbot.core.desktop_runtime import (
     is_loopback_client_host,
     verify_desktop_session_secret,
 )
+from astrbot.core.utils.astrbot_path import get_astrbot_data_path
 from astrbot.core.utils.auth_password import (
+    BOOTSTRAP_PASSWORD_FILENAME,
     BOOTSTRAP_USERNAME,
-    DEFAULT_BOOTSTRAP_PASSWORD,
     is_default_dashboard_password,
     is_md5_dashboard_password,
     validate_dashboard_password,
@@ -56,6 +58,16 @@ from astrbot.dashboard.password_state import (
 
 CHAT_ADMIN_SCOPE = "chat:admin"
 CONFIG_EDIT_ADMIN_SCOPE = "config:edit_admin"
+
+
+def _remove_published_initial_password() -> None:
+    """Drop the one-time credential file once the operator rotated it."""
+    try:
+        (Path(get_astrbot_data_path()) / BOOTSTRAP_PASSWORD_FILENAME).unlink(
+            missing_ok=True
+        )
+    except OSError:
+        logger.warning("无法删除初始仪表盘口令文件，请手动清理。")
 
 DEFAULT_OPEN_API_SCOPES = (
     "bot",
@@ -369,16 +381,6 @@ class AuthService:
             self.config,
         )
         if (
-            not self.demo_mode
-            and username == BOOTSTRAP_USERNAME
-            and verify_dashboard_password(password, DEFAULT_BOOTSTRAP_PASSWORD)
-        ):
-            # The packaged bootstrap credential is single-use: even a migrated
-            # profile that never recorded the change flag must rotate it.
-            change_pwd_hint = True
-            if not password_change_required:
-                await set_password_change_required(self.db, self.config, True)
-        if (
             storage_upgraded
             and username == "astrbot"
             and is_default_dashboard_password(password)
@@ -426,14 +428,16 @@ class AuthService:
 
         new_pwd = post_data.get("new_password", None)
         new_username = post_data.get("new_username", None)
-        bootstrap_credentials = self.config["dashboard"][
-            "username"
-        ] == BOOTSTRAP_USERNAME and verify_dashboard_password(
-            password, DEFAULT_BOOTSTRAP_PASSWORD
-        )
         password_change_required = await is_password_change_required(
             self.db,
             self.config,
+        )
+        # The generated first-run credential is single-use: as long as the
+        # rotation is still pending the bootstrap account cannot keep its
+        # password, and the operator has to replace the user name as well.
+        bootstrap_credentials = (
+            self.config["dashboard"]["username"] == BOOTSTRAP_USERNAME
+            and password_change_required
         )
         if (not storage_upgraded or password_change_required) and not new_pwd:
             return self.error("请设置新密码以完成安全升级")
@@ -466,6 +470,7 @@ class AuthService:
             set_dashboard_password_hashes(self.config, new_pwd)
             await set_password_storage_upgraded(self.db, self.config, True)
             await set_password_change_required(self.db, self.config, False)
+            _remove_published_initial_password()
             if is_totp_enabled(self.config):
                 await revoke_user_trusted_devices(self.db)
         if username_to_save:
@@ -497,13 +502,6 @@ class AuthService:
             self.config,
         )
         if password_change_required:
-            return True
-        if dashboard_config.get(
-            "username"
-        ) == BOOTSTRAP_USERNAME and verify_dashboard_password(
-            get_dashboard_password_hash(self.config, upgraded=True),
-            DEFAULT_BOOTSTRAP_PASSWORD,
-        ):
             return True
 
         storage_upgraded = await is_password_storage_upgraded(self.db, self.config)

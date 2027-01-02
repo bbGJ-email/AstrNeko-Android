@@ -42,7 +42,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -57,6 +59,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -68,11 +73,15 @@ import org.astrbot.mobile.runtime.AuthPromptBroker
 import org.astrbot.mobile.runtime.ComponentState
 import org.astrbot.mobile.runtime.ConsoleAccountRules
 import org.astrbot.mobile.runtime.ConsoleCredentialStore
+import org.astrbot.mobile.runtime.DashboardBootstrapCredential
+import org.astrbot.mobile.runtime.DashboardCredential
 import org.astrbot.mobile.runtime.ProtocolVersion
 import org.astrbot.mobile.runtime.RuntimeSnapshot
 import org.astrbot.mobile.runtime.RuntimeState
 
-private const val ASTRBOT_WEB_URL = "http://127.0.0.1:6185"
+// 回环访问统一使用 localhost 主机名：network_security_config 的 <domain> 只支持主机名，
+// 明文放行规则因此只对 localhost 生效。
+private const val ASTRBOT_WEB_URL = "http://localhost:6185"
 private const val ONEBOT_PUBLIC_HOST = "127.0.0.1:6199"
 private const val ASTRBOT_ONEBOT_URL = "ws://127.0.0.1:6198/ws"
 
@@ -1044,7 +1053,7 @@ private fun OverviewPage(
         }
     }
 
-    NoteBox("初始账户与密码均为 123456；首次进入控制台后会弹窗要求修改用户名与密码。AstrBot 网页使用同一组初始凭据。")
+    NoteBox("协议端控制台初始账户与密码均为 123456，首次进入后会弹窗要求修改；AstrBot 网页使用首启随机生成的独立口令，可在 AstrBot 页查看。")
 }
 
 @Composable
@@ -1054,6 +1063,20 @@ private fun AstrBotPage(
     onStop: () -> Unit,
     onOpenWebConsole: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var credentialRefresh by remember { mutableStateOf(0) }
+    // Keyed on the runtime state so the card refreshes as soon as the bundled
+    // AstrBot writes the credential file, and the disk read stays off the main
+    // thread instead of running during composition.
+    val bootstrapCredential by produceState<DashboardCredential>(
+        DashboardCredential.Missing,
+        context,
+        snapshot.astrBot,
+        credentialRefresh,
+    ) {
+        value = withContext(Dispatchers.IO) { DashboardBootstrapCredential.read(context) }
+    }
     PageHeader(title = "AstrBot", description = "AstrBot userspace 与内置 Web 控制台。")
 
     NekoCard {
@@ -1088,10 +1111,40 @@ private fun AstrBotPage(
         CardDescription("在浏览器中打开 AstrBot 的完整控制台，管理模型、插件、知识库与平台配置。")
         Spacer(modifier = Modifier.height(10.dp))
         InfoRow("访问地址", ASTRBOT_WEB_URL, mono = true)
-        InfoRow("初始用户名", ConsoleAccountRules.DEFAULT_USERNAME, mono = true)
-        InfoRow("初始密码", ConsoleAccountRules.DEFAULT_PASSWORD, mono = true)
+        val credential = bootstrapCredential
+        if (credential is DashboardCredential.Available) {
+            InfoRow("初始用户名", credential.username, mono = true)
+            InfoRow("初始密码", credential.password, mono = true)
+        }
         Spacer(modifier = Modifier.height(10.dp))
-        NoteBox("首次使用初始凭据进入 AstrBot 网页后，会弹出「修改账户」窗口，需要同时更换用户名和新密码（至少 8 位，含大小写字母与数字）。")
+        NoteBox(
+            when (credential) {
+                is DashboardCredential.Available ->
+                    if (credential.rotationUnverified) {
+                        "无法确认该口令是否已经轮换（运行时配置无法解析）。请尽快在 AstrBot 面板里完成改密，然后点击下方「删除本机口令文件」，避免明文长期留在磁盘上。"
+                    } else {
+                        "初始账号由手机本地随机生成，不写入安装包，只有本应用能读取；首次登录后必须同时更换用户名与密码（至少 8 位，含大小写字母与数字），改密成功后本应用会删除该口令文件。"
+                    }
+                is DashboardCredential.Unreadable ->
+                    "读取初始口令失败：${credential.reason}。可稍后重试，或直接从应用数据目录的 astrbot/data 下查看口令文件。"
+                else ->
+                    "初始账号在 AstrBot 首次启动时随机生成；启动值守后本页会自动刷新并显示，首次登录仍需更换用户名与密码。"
+            },
+        )
+        if (credential is DashboardCredential.Available && credential.rotationUnverified) {
+            Spacer(modifier = Modifier.height(8.dp))
+            NekoButton(
+                text = "删除本机口令文件",
+                onClick = {
+                    scope.launch {
+                        withContext(Dispatchers.IO) { DashboardBootstrapCredential.clear(context) }
+                        credentialRefresh += 1
+                    }
+                },
+                kind = NekoButtonKind.OUTLINE,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
         Spacer(modifier = Modifier.height(12.dp))
         NekoButton(
             text = "打开 AstrBot 网页",
