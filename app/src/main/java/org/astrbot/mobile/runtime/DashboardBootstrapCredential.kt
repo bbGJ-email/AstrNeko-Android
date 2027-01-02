@@ -13,9 +13,10 @@ import java.io.IOException
  *
  * The bundled AstrBot generates a random password on its first launch and
  * publishes it to `data/dashboard_initial_password.txt` inside the app-private
- * data directory. Nothing else on the device can read that directory, so the
- * console shows the credential here instead of shipping a shared default
- * password.
+ * data directory. Keeping that file around would leave a plaintext password on
+ * disk until the operator rotates it, so the first read imports it into
+ * [DashboardBootstrapStore] (AES/GCM, Android Keystore) and deletes the
+ * plaintext immediately; every later read comes from the sealed copy.
  */
 sealed interface DashboardCredential {
     /** Nothing to show: never generated yet, or already rotated away. */
@@ -38,7 +39,7 @@ sealed interface DashboardCredential {
                 "rotationUnverified=$rotationUnverified)"
     }
 
-    /** The file exists but could not be read, parsed or removed. */
+    /** The credential exists but could not be read, parsed or removed. */
     class Unreadable(val reason: String) : DashboardCredential {
         override fun toString(): String = "DashboardCredential.Unreadable(reason=$reason)"
     }
@@ -53,44 +54,79 @@ object DashboardBootstrapCredential {
     /**
      * Blocking read; call it from `Dispatchers.IO`.
      *
-     * Once the runtime records that the password was rotated, the plaintext file
-     * is deleted from the app side as well so it cannot linger on disk.
+     * Pending rotation: the plaintext file is imported into the Keystore-sealed
+     * store on first read and deleted right away. Rotated: both the file and the
+     * sealed copy are removed so no credential outlives its rotation.
      */
     fun read(context: Context): DashboardCredential {
-        val dataDir = File(context.applicationContext.filesDir, DATA_DIR)
+        val app = context.applicationContext
+        val dataDir = File(app.filesDir, DATA_DIR)
+        val store = DashboardBootstrapStore(app)
         val rotation = rotationState(dataDir)
         if (rotation == RotationState.COMPLETED) {
-            return if (delete(dataDir)) {
+            val cleared = delete(dataDir) and store.clear()
+            return if (cleared) {
                 DashboardCredential.Missing
             } else {
-                Log.w(TAG, "Rotation finished but the credential file is still on disk")
-                DashboardCredential.Unreadable("已改密，但口令文件删除失败，请手动清理")
+                Log.w(TAG, "Rotation finished but a local credential copy survived")
+                DashboardCredential.Unreadable("已改密，但本机口令副本清理失败，请手动清理")
             }
         }
-        val file = File(dataDir, FILE_NAME)
-        return try {
-            val lines = file.readLines()
-            val username = lines.getOrNull(0).orEmpty().trimEnd('\r', '\n')
-            val password = lines.getOrNull(1).orEmpty().trimEnd('\r', '\n')
-            if (username.isBlank() || password.isBlank()) {
-                DashboardCredential.Unreadable("口令文件内容不完整")
-            } else {
-                DashboardCredential.Available(
-                    username = username,
-                    password = password,
-                    rotationUnverified = rotation == RotationState.UNKNOWN,
-                )
-            }
-        } catch (e: FileNotFoundException) {
-            DashboardCredential.Missing
-        } catch (e: IOException) {
-            DashboardCredential.Unreadable(e.message ?: "无法读取口令文件")
-        }
+        importPlaintext(dataDir, store)?.let { return it }
+        val stored = store.load() ?: return DashboardCredential.Missing
+        return DashboardCredential.Available(
+            username = stored.username,
+            password = stored.password,
+            rotationUnverified = rotation == RotationState.UNKNOWN,
+        )
     }
 
-    /** Explicit cleanup; true when nothing is left on disk. */
-    fun clear(context: Context): Boolean =
-        delete(File(context.applicationContext.filesDir, DATA_DIR))
+    /** Explicit cleanup; true when nothing is left on disk or in the sealed store. */
+    fun clear(context: Context): Boolean {
+        val app = context.applicationContext
+        return delete(File(app.filesDir, DATA_DIR)) and DashboardBootstrapStore(app).clear()
+    }
+
+    /**
+     * Startup sweep for upgrades and crashes: a rotated dashboard must not keep a
+     * plaintext or sealed credential around. Returns true when nothing is left.
+     */
+    fun clearIfRotated(context: Context): Boolean {
+        val app = context.applicationContext
+        val dataDir = File(app.filesDir, DATA_DIR)
+        if (rotationState(dataDir) != RotationState.COMPLETED) return false
+        return delete(dataDir) and DashboardBootstrapStore(app).clear()
+    }
+
+    /**
+     * Imports the runtime's plaintext file exactly once: the sealed copy is written
+     * before the file is deleted, so a failed write never loses the credential.
+     * Returns a problem to surface, or null when there was nothing to import.
+     */
+    private fun importPlaintext(
+        dataDir: File,
+        store: DashboardBootstrapStore,
+    ): DashboardCredential.Unreadable? {
+        val file = File(dataDir, FILE_NAME)
+        val lines = try {
+            if (!file.isFile) return null
+            file.readLines()
+        } catch (e: FileNotFoundException) {
+            return null
+        } catch (e: IOException) {
+            return DashboardCredential.Unreadable(e.message ?: "无法读取口令文件")
+        }
+        val username = lines.getOrNull(0).orEmpty().trim()
+        val password = lines.getOrNull(1).orEmpty().trim()
+        if (username.isEmpty() || password.isEmpty()) {
+            return DashboardCredential.Unreadable("口令文件内容不完整")
+        }
+        store.save(StoredDashboardCredential(username, password))
+        if (!file.delete()) {
+            Log.w(TAG, "Imported the bootstrap credential but the plaintext file survived")
+        }
+        return null
+    }
 
     private fun delete(dataDir: File): Boolean {
         val file = File(dataDir, FILE_NAME)
@@ -102,7 +138,7 @@ object DashboardBootstrapCredential {
      * rotated the password, and a config that no longer carries the key is the
      * same state, so both count as finished. An unreadable config yields
      * [RotationState.UNKNOWN] instead of a silent "not rotated": the caller still
-     * shows the credential but warns that the plaintext file may be stale.
+     * shows the credential but warns that it may already be stale.
      */
     private fun rotationState(dataDir: File): RotationState {
         val config = File(dataDir, CONFIG_NAME)

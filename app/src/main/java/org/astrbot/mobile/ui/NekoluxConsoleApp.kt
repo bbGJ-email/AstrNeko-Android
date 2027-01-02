@@ -1121,12 +1121,12 @@ private fun AstrBotPage(
             when (credential) {
                 is DashboardCredential.Available ->
                     if (credential.rotationUnverified) {
-                        "无法确认该口令是否已经轮换（运行时配置无法解析）。请尽快在 AstrBot 面板里完成改密，然后点击下方「删除本机口令文件」，避免明文长期留在磁盘上。"
+                        "无法确认该口令是否已经轮换（运行时配置无法解析）。请尽快在 AstrBot 面板里完成改密，然后点击下方「删除本机口令副本」，避免凭证继续留在设备上。"
                     } else {
-                        "初始账号由手机本地随机生成，不写入安装包，只有本应用能读取；首次登录后必须同时更换用户名与密码（至少 8 位，含大小写字母与数字），改密成功后本应用会删除该口令文件。"
+                        "初始账号由手机本地随机生成，不写入安装包；明文文件在本页首次读取后即刻删除，只保留 Keystore 加密副本。首次登录后必须同时更换用户名与密码（至少 8 位，含大小写字母与数字），改密成功后本机副本会被清空。"
                     }
                 is DashboardCredential.Unreadable ->
-                    "读取初始口令失败：${credential.reason}。可稍后重试，或直接从应用数据目录的 astrbot/data 下查看口令文件。"
+                    "读取初始口令失败：${credential.reason}。可稍后重试，或在应用数据目录的 astrbot/data 下确认口令文件状态。"
                 else ->
                     "初始账号在 AstrBot 首次启动时随机生成；启动值守后本页会自动刷新并显示，首次登录仍需更换用户名与密码。"
             },
@@ -1134,7 +1134,7 @@ private fun AstrBotPage(
         if (credential is DashboardCredential.Available && credential.rotationUnverified) {
             Spacer(modifier = Modifier.height(8.dp))
             NekoButton(
-                text = "删除本机口令文件",
+                text = "删除本机口令副本",
                 onClick = {
                     scope.launch {
                         withContext(Dispatchers.IO) { DashboardBootstrapCredential.clear(context) }
