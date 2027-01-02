@@ -43,9 +43,9 @@ Android 应用采用参考 Nekolux-Reborn 控制台设计的界面，包括浅�
 | 界面 | 初始用户名 | 初始密码 | 首次启动行为 |
 | --- | --- | --- | --- |
 | 应用内控制台和协议面板 | `123456` | `123456` | 首次登录成功后会强制打开持久化修改窗口；完成账号和密码更新之前不能继续使用其他功能。 |
-| AstrBot 仪表盘（内嵌 WebView，`http://127.0.0.1:6185`） | `123456` | `123456` | 首次登录后进入普通控制台并打开“请修改初始账户”窗口；用户名和密码均为必填项，且会拒绝弱密码或初始凭证。 |
+| AstrBot 仪表盘（内嵌 WebView，`http://localhost:6185`） | `astrneko` | 首启随机生成 | 首次启动时生成独立口令，并在应用的 AstrBot 页面显示；首次登录后必须修改用户名和密码。 |
 
 - 应用账号保存在 `ConsoleCredentialStore`，使用 Keystore 封装，并以 AES-GCM 和 PBKDF2-SHA256 哈希保护；不会持久化明文密码。
-- 内置 AstrBot 首次启动时会生成 `123456` 初始凭证，并设置 `password_change_required = true`、`username = "123456"`。`AstrBotRuntime` 会在 `data/cmd_config.json` 中写入空仪表盘哈希，从而触发首次启动初始化。
+- 内置 AstrBot 首次启动时会生成随机密码，用户名为 `astrneko`，并设置 `password_change_required = true`。随机口令只写入应用私有目录的 `data/dashboard_initial_password.txt`，应用 AstrBot 页面读取后显示；完成强制轮换后该文件会被删除。`AstrBotRuntime` 会在 `data/cmd_config.json` 中写入空仪表盘哈希，从而触发首次启动初始化。
 - 更新后密码至少需要 8 个字符，并同时包含大小写字母和数字；新用户名至少 3 个字符，且不能继续使用 `123456`。修改结果会跨重启保留，不会自动重置。
 - AstrBot 仪表盘内嵌 WebView 只允许访问回环地址。
